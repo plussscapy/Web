@@ -1,0 +1,291 @@
+import { d1Execute, d1Query, isD1Configured, type D1Param } from "@/lib/db/d1-client";
+import {
+  getAllArticles as getDemoArticles,
+  getArticleById as getDemoArticleById,
+  getRelatedArticles as getDemoRelatedArticles,
+  queryArticles as queryDemoArticles,
+} from "@/lib/news-repository";
+import type { ArticleChannel, Channel } from "@/lib/site-config";
+import { NEWS_SOURCES } from "@/lib/sources";
+import type { Article, ArticleCover, MarketSentiment, NewsSource, SourceTier } from "@/lib/types";
+
+export type DataSourceMode = "cloudflare-d1" | "demo-fallback";
+
+interface ArticleRow {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  channel: string;
+  source_id: string;
+  source_name: string;
+  source_tier: string;
+  sentiment: string | null;
+  filing_type: string | null;
+  source_url: string;
+  published_at: string;
+  published_label: string;
+  read_time: string;
+  bookmark_count: number;
+  is_lead: number;
+  is_secondary_focus: number;
+  excerpt: string;
+  key_points_json: string;
+  paragraphs_json: string;
+  cover_json: string | null;
+}
+
+interface SourceRow {
+  id: string;
+  name: string;
+  tier: string;
+  market: string;
+  ingest_type: string;
+  homepage_url: string;
+  description: string;
+}
+
+function safeJsonParse<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapRowToArticle(row: ArticleRow): Article {
+  const cover = safeJsonParse<ArticleCover | null>(row.cover_json, null);
+  return {
+    id: row.id,
+    title: row.title,
+    subtitle: row.subtitle ?? undefined,
+    channel: row.channel as ArticleChannel,
+    sourceId: row.source_id,
+    source: row.source_name,
+    sourceTier: (row.source_tier === "primary" ? "primary" : "media") as SourceTier,
+    sentiment:
+      row.sentiment === "bullish" || row.sentiment === "bearish"
+        ? (row.sentiment as MarketSentiment)
+        : undefined,
+    filingType: row.filing_type ?? undefined,
+    sourceUrl: row.source_url,
+    publishedAt: row.published_at,
+    publishedLabel: row.published_label,
+    readTime: row.read_time,
+    bookmarkCount: Number(row.bookmark_count) || 0,
+    isLead: Boolean(row.is_lead),
+    isSecondaryFocus: Boolean(row.is_secondary_focus),
+    excerpt: row.excerpt,
+    keyPoints: safeJsonParse<string[]>(row.key_points_json, []),
+    paragraphs: safeJsonParse<string[]>(row.paragraphs_json, []),
+    cover: cover ?? undefined,
+  };
+}
+
+function mapRowToSource(row: SourceRow): NewsSource {
+  return {
+    id: row.id,
+    name: row.name,
+    tier: (row.tier === "primary" ? "primary" : "media") as SourceTier,
+    market: row.market as ArticleChannel,
+    ingestType: row.ingest_type,
+    homepageUrl: row.homepage_url,
+    description: row.description,
+  };
+}
+
+export async function fetchAllSources(): Promise<{
+  items: NewsSource[];
+  sourceMode: DataSourceMode;
+}> {
+  if (!isD1Configured()) {
+    return { items: NEWS_SOURCES, sourceMode: "demo-fallback" };
+  }
+
+  try {
+    const rows = await d1Query<SourceRow>(
+      `SELECT id, name, tier, market, ingest_type, homepage_url, description
+       FROM sources
+       ORDER BY sort_order ASC, id ASC`
+    );
+    if (rows.length === 0) {
+      return { items: NEWS_SOURCES, sourceMode: "cloudflare-d1" };
+    }
+    return { items: rows.map(mapRowToSource), sourceMode: "cloudflare-d1" };
+  } catch (error) {
+    console.error("[D1] fetchAllSources failed, falling back to local sources:", error);
+    return { items: NEWS_SOURCES, sourceMode: "demo-fallback" };
+  }
+}
+
+export async function fetchAllArticles(): Promise<{
+  items: Article[];
+  sourceMode: DataSourceMode;
+}> {
+  if (!isD1Configured()) {
+    return { items: getDemoArticles(), sourceMode: "demo-fallback" };
+  }
+
+  try {
+    const rows = await d1Query<ArticleRow>(
+      `SELECT * FROM articles ORDER BY is_lead DESC, is_secondary_focus DESC, published_at DESC`
+    );
+    return { items: rows.map(mapRowToArticle), sourceMode: "cloudflare-d1" };
+  } catch (error) {
+    console.error("[D1] fetchAllArticles failed, falling back to demo data:", error);
+    return { items: getDemoArticles(), sourceMode: "demo-fallback" };
+  }
+}
+
+export async function fetchQueryArticles(params?: {
+  channel?: Channel | string;
+  q?: string;
+  tier?: SourceTier;
+  disabledSourceIds?: string[];
+}): Promise<{
+  items: Article[];
+  sourceMode: DataSourceMode;
+}> {
+  if (!isD1Configured()) {
+    return { items: queryDemoArticles(params), sourceMode: "demo-fallback" };
+  }
+
+  try {
+    const conditions: string[] = [];
+    const sqlParams: D1Param[] = [];
+
+    const channel = params?.channel && params.channel !== "全部" ? params.channel : undefined;
+    if (channel) {
+      conditions.push("channel = ?");
+      sqlParams.push(channel);
+    }
+
+    if (params?.tier) {
+      conditions.push("source_tier = ?");
+      sqlParams.push(params.tier);
+    }
+
+    const disabledIds = params?.disabledSourceIds?.filter(Boolean) ?? [];
+    if (disabledIds.length > 0) {
+      const placeholders = disabledIds.map(() => "?").join(", ");
+      conditions.push(`source_id NOT IN (${placeholders})`);
+      sqlParams.push(...disabledIds);
+    }
+
+    const q = params?.q?.trim();
+    if (q) {
+      const pattern = `%${q}%`;
+      conditions.push(
+        `(title LIKE ? OR COALESCE(subtitle, '') LIKE ? OR excerpt LIKE ? OR source_name LIKE ? OR COALESCE(filing_type, '') LIKE ? OR channel LIKE ?)`
+      );
+      sqlParams.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const rows = await d1Query<ArticleRow>(
+      `SELECT * FROM articles ${whereClause} ORDER BY is_lead DESC, is_secondary_focus DESC, published_at DESC`,
+      sqlParams
+    );
+
+    return { items: rows.map(mapRowToArticle), sourceMode: "cloudflare-d1" };
+  } catch (error) {
+    console.error("[D1] fetchQueryArticles failed, falling back to demo data:", error);
+    return { items: queryDemoArticles(params), sourceMode: "demo-fallback" };
+  }
+}
+
+export async function fetchArticleById(id: string): Promise<{
+  article: Article | undefined;
+  sourceMode: DataSourceMode;
+}> {
+  if (!isD1Configured()) {
+    return { article: getDemoArticleById(id), sourceMode: "demo-fallback" };
+  }
+
+  try {
+    const rows = await d1Query<ArticleRow>(`SELECT * FROM articles WHERE id = ? LIMIT 1`, [id]);
+    return {
+      article: rows[0] ? mapRowToArticle(rows[0]) : undefined,
+      sourceMode: "cloudflare-d1",
+    };
+  } catch (error) {
+    console.error("[D1] fetchArticleById failed, falling back to demo data:", error);
+    return { article: getDemoArticleById(id), sourceMode: "demo-fallback" };
+  }
+}
+
+export async function fetchRelatedArticles(article: Article, limit = 4): Promise<Article[]> {
+  if (!isD1Configured()) {
+    return getDemoRelatedArticles(article, limit);
+  }
+
+  try {
+    const rows = await d1Query<ArticleRow>(
+      `SELECT * FROM articles
+       WHERE id != ?
+       ORDER BY CASE WHEN channel = ? THEN 0 ELSE 1 END ASC, published_at DESC
+       LIMIT ?`,
+      [article.id, article.channel, limit]
+    );
+    return rows.map(mapRowToArticle);
+  } catch (error) {
+    console.error("[D1] fetchRelatedArticles failed, falling back to demo data:", error);
+    return getDemoRelatedArticles(article, limit);
+  }
+}
+
+/**
+ * 写入或更新一篇文章（预留给后续定时抓取 RSS / 官方披露接口使用）
+ */
+export async function upsertArticle(article: Article): Promise<void> {
+  await d1Execute(
+    `INSERT INTO articles (
+      id, title, subtitle, channel, source_id, source_name, source_tier,
+      sentiment, filing_type, source_url, published_at, published_label,
+      read_time, bookmark_count, is_lead, is_secondary_focus,
+      excerpt, key_points_json, paragraphs_json, cover_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      subtitle = excluded.subtitle,
+      channel = excluded.channel,
+      source_id = excluded.source_id,
+      source_name = excluded.source_name,
+      source_tier = excluded.source_tier,
+      sentiment = excluded.sentiment,
+      filing_type = excluded.filing_type,
+      source_url = excluded.source_url,
+      published_at = excluded.published_at,
+      published_label = excluded.published_label,
+      read_time = excluded.read_time,
+      is_lead = excluded.is_lead,
+      is_secondary_focus = excluded.is_secondary_focus,
+      excerpt = excluded.excerpt,
+      key_points_json = excluded.key_points_json,
+      paragraphs_json = excluded.paragraphs_json,
+      cover_json = excluded.cover_json,
+      updated_at = datetime('now')`,
+    [
+      article.id,
+      article.title,
+      article.subtitle ?? null,
+      article.channel,
+      article.sourceId,
+      article.source,
+      article.sourceTier,
+      article.sentiment ?? null,
+      article.filingType ?? null,
+      article.sourceUrl,
+      article.publishedAt,
+      article.publishedLabel,
+      article.readTime,
+      article.bookmarkCount,
+      article.isLead ? 1 : 0,
+      article.isSecondaryFocus ? 1 : 0,
+      article.excerpt,
+      JSON.stringify(article.keyPoints),
+      JSON.stringify(article.paragraphs),
+      article.cover ? JSON.stringify(article.cover) : null,
+    ]
+  );
+}
