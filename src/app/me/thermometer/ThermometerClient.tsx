@@ -12,10 +12,12 @@ import {
   type ChartRangeKey,
 } from "./ThermometerHistoryChart";
 import {
+  INDEX_VALUATIONS,
   THERMOMETER_ZONES,
-  TRACKED_INDICES,
+  buildTrackedIndices,
   computeHistoryTemperatureSeries,
   getZoneForTemperature,
+  type IndexValuationItem,
 } from "./thermometer-utils";
 import styles from "./thermometer.module.css";
 
@@ -26,7 +28,11 @@ export function ThermometerClient() {
   const { resolvedTheme } = useAppState();
   const isDark = resolvedTheme === "dark";
 
-  const [selectedCode, setSelectedCode] = useState<string>(TRACKED_INDICES[0]?.code ?? "000922");
+  const [valuationItems, setValuationItems] = useState<IndexValuationItem[]>(INDEX_VALUATIONS);
+  const [loadingValuations, setLoadingValuations] = useState(false);
+  const trackedIndices = useMemo(() => buildTrackedIndices(valuationItems), [valuationItems]);
+
+  const [selectedCode, setSelectedCode] = useState<string>(INDEX_VALUATIONS[0]?.code ?? "000922");
   const [dividendBoard, setDividendBoard] = useState<DividendBoardChoice>("sec-div");
   const [chartRange, setChartRange] = useState<ChartRangeKey>("1y");
   const [rawPoints, setRawPoints] = useState<TrendPoint[]>([]);
@@ -37,12 +43,12 @@ export function ThermometerClient() {
   const etagRef = useRef<string | null>(null);
 
   const activeIndex = useMemo(
-    () => TRACKED_INDICES.find((item) => item.code === selectedCode) ?? TRACKED_INDICES[0],
-    [selectedCode],
+    () => trackedIndices.find((item) => item.code === selectedCode) ?? trackedIndices[0],
+    [trackedIndices, selectedCode],
   );
   const activeIdxPos = Math.max(
     0,
-    TRACKED_INDICES.findIndex((item) => item.code === activeIndex.code),
+    trackedIndices.findIndex((item) => item.code === activeIndex.code),
   );
 
   const activeBoardId =
@@ -76,6 +82,34 @@ export function ThermometerClient() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingValuations(true);
+    const url =
+      refreshTick > 0 ? "/api/market/valuations?refresh=1" : "/api/market/valuations";
+
+    const loadValuations = async () => {
+      try {
+        const res = await fetch(url, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { items?: IndexValuationItem[] };
+        if (!controller.signal.aborted && Array.isArray(data.items) && data.items.length > 0) {
+          setValuationItems(data.items);
+        }
+      } catch {
+        // Keep bundled / previous snapshot on network failure.
+      } finally {
+        if (!controller.signal.aborted) setLoadingValuations(false);
+      }
+    };
+
+    void loadValuations();
+    return () => controller.abort();
+  }, [refreshTick]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -133,7 +167,7 @@ export function ThermometerClient() {
 
   const handleRefresh = () => {
     setRefreshTick((n) => n + 1);
-    showToast("正在刷新最新走势数据");
+    showToast("正在同步最新估值与走势数据");
   };
 
   const scrollToGuide = () => {
@@ -187,7 +221,7 @@ export function ThermometerClient() {
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className={loadingSeries ? "anim-spin" : undefined}
+            className={loadingSeries || loadingValuations ? "anim-spin" : undefined}
             aria-hidden="true"
           >
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -215,7 +249,7 @@ export function ThermometerClient() {
             aria-label="选择估值指数"
             className="relative grid w-full max-w-[360px] h-[40px] p-[3px] rounded-full"
             style={{
-              gridTemplateColumns: `repeat(${TRACKED_INDICES.length}, minmax(0, 1fr))`,
+              gridTemplateColumns: `repeat(${trackedIndices.length}, minmax(0, 1fr))`,
               backgroundColor: "var(--subtle)",
             }}
           >
@@ -223,13 +257,13 @@ export function ThermometerClient() {
               aria-hidden="true"
               className="absolute top-[3px] left-[3px] bottom-[3px] rounded-full pointer-events-none shadow-sm"
               style={{
-                width: `calc((100% - 6px) / ${TRACKED_INDICES.length})`,
+                width: `calc((100% - 6px) / ${trackedIndices.length})`,
                 backgroundColor: "var(--surface)",
                 transform: `translate3d(${activeIdxPos * 100}%, 0, 0)`,
                 transition: "transform 420ms var(--ease-apple-spring)",
               }}
             />
-            {TRACKED_INDICES.map((item) => {
+            {trackedIndices.map((item) => {
               const selected = item.code === activeIndex.code;
               return (
                 <button
@@ -551,7 +585,7 @@ export function ThermometerClient() {
         {/* Honest Data Source & Methodology Disclaimer */}
         <footer className="px-1 pt-1 text-[11.5px] leading-[1.65] text-[var(--muted)] space-y-1">
           <p className="m-0">
-            数据来源：中证指数（总股本口径）与实时行情接口。当前估值温度取自近{" "}
+            数据来源：中证指数（总股本口径，每个交易日自动同步最新收盘估值）与实时行情接口。当前估值温度取自近{" "}
             {valuation.samples} 个交易日市盈率分位与股息率反向分位的均值（样本区间{" "}
             {valuation.start} 至 {valuation.end}），暂无经核实的 5 年或 10 年长期估值分位。
           </p>

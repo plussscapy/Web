@@ -149,39 +149,43 @@ export function getZoneForTemperature(temp: number): ThermometerZone {
   return THERMOMETER_ZONES[4];
 }
 
-export const TRACKED_INDICES: TrackedIndexConfig[] = INDEX_VALUATIONS.map((valuation) => {
-  const meta =
-    valuation.code === "000922"
-      ? {
-          shortName: "中证红利",
-          boardId: "sec-div",
-          boardName: "红利低波指数",
-          boardCode: "H30269",
-        }
-      : valuation.code === "000300"
+export function buildTrackedIndices(items: IndexValuationItem[]): TrackedIndexConfig[] {
+  return items.map((valuation) => {
+    const meta =
+      valuation.code === "000922"
         ? {
-            shortName: "沪深300",
-            boardId: "csi300",
-            boardName: "沪深300指数",
-            boardCode: "000300.SH",
+            shortName: "中证红利",
+            boardId: "sec-div",
+            boardName: "红利低波指数",
+            boardCode: "H30269",
           }
-        : {
-            shortName: valuation.name,
-            boardId: "csidiv",
-            boardName: "中证红利指数",
-            boardCode: "000922.CSI",
-          };
+        : valuation.code === "000300"
+          ? {
+              shortName: "沪深300",
+              boardId: "csi300",
+              boardName: "沪深300指数",
+              boardCode: "000300.SH",
+            }
+          : {
+              shortName: valuation.name,
+              boardId: "csidiv",
+              boardName: "中证红利指数",
+              boardCode: "000922.CSI",
+            };
 
-  return {
-    code: valuation.code,
-    shortName: meta.shortName,
-    boardId: meta.boardId,
-    boardName: meta.boardName,
-    boardCode: meta.boardCode,
-    valuation,
-    valuationTemperature: computeValuationTemperature(valuation),
-  };
-});
+    return {
+      code: valuation.code,
+      shortName: meta.shortName,
+      boardId: meta.boardId,
+      boardName: meta.boardName,
+      boardCode: meta.boardCode,
+      valuation,
+      valuationTemperature: computeValuationTemperature(valuation),
+    };
+  });
+}
+
+export const TRACKED_INDICES: TrackedIndexConfig[] = buildTrackedIndices(INDEX_VALUATIONS);
 
 export interface HistoryTemperaturePoint {
   date: string;

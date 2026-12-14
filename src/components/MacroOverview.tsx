@@ -2,14 +2,34 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import valuations from "@/lib/index-valuations.json";
+import valuationsFallback from "@/lib/index-valuations.json";
+import type { IndexValuationItem } from "@/lib/index-valuations";
 
 type Reading = { name: string; unit: string; value: number; asOf: string; source: string };
 
 export function ValuationRows({ dividendOnly = false }) {
+  const [items, setItems] = useState<IndexValuationItem[]>(
+    valuationsFallback as IndexValuationItem[],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/market/valuations", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: IndexValuationItem[] } | null) => {
+        if (!controller.signal.aborted && Array.isArray(data?.items) && data.items.length > 0) {
+          setItems(data.items);
+        }
+      })
+      .catch(() => {
+        // Keep fallback snapshot on transient error.
+      });
+    return () => controller.abort();
+  }, []);
+
   return (
     <div className="space-y-2 text-sm">
-      {valuations.slice(0, dividendOnly ? 1 : undefined).map((v) => (
+      {items.slice(0, dividendOnly ? 1 : undefined).map((v) => (
         <div key={v.code} className="p-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]">
           <div className="flex items-center justify-between gap-2">
             <strong>{v.name}</strong>
