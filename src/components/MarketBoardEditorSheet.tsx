@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSheetDragDismiss } from "@/components/useSheetDragDismiss";
 import {
   ALL_MARKET_BOARDS,
   DEFAULT_BOARD_IDS,
@@ -133,6 +134,14 @@ export function MarketBoardEditorSheet({
     setKeyboardGrabId(null);
     onClose();
   }, [clearPendingDrag, onClose]);
+
+  const {
+    handleProps,
+    sheetTransform,
+    sheetTransition,
+    backdropOpacity,
+    backdropTransition,
+  } = useSheetDragDismiss({ open, visible, onDismiss: handleCancel });
 
   const handleConfirm = useCallback(() => {
     clearPendingDrag();
@@ -495,8 +504,8 @@ export function MarketBoardEditorSheet({
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
         style={{
-          opacity: visible ? 1 : 0,
-          transition: "opacity 400ms var(--ease-apple-sheet)",
+          opacity: backdropOpacity,
+          transition: backdropTransition,
         }}
       />
 
@@ -505,15 +514,16 @@ export function MarketBoardEditorSheet({
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: visible ? "translate3d(0, 0, 0)" : "translate3d(0, 100%, 0)",
-          transition: visible
-            ? "transform 500ms var(--ease-apple-sheet)"
-            : "transform 360ms var(--ease-apple-sheet)",
+          transform: sheetTransform,
+          transition: sheetTransition,
           willChange: "transform",
         }}
       >
         {/* Top handle + scroll veil */}
-        <div className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1">
+        <div
+          {...handleProps}
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"

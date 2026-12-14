@@ -5,6 +5,7 @@ import { ValuationRows } from "./MacroOverview";
 import { MarketPriceChart } from "@/components/MarketPriceChart";
 import { useAppState } from "@/components/AppProviders";
 import { useMarketPolling } from "@/components/useMarketPolling";
+import { useSheetDragDismiss } from "@/components/useSheetDragDismiss";
 import type { TrendPoint } from "@/lib/market-data";
 
 export function DividendThermometerSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -15,6 +16,15 @@ export function DividendThermometerSheet({ open, onClose }: { open: boolean; onC
   const [scrolled, setScrolled] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const {
+    handleProps,
+    sheetTouchProps,
+    sheetTransform,
+    sheetTransition,
+    backdropOpacity,
+    backdropTransition,
+  } = useSheetDragDismiss({ open, visible, onDismiss: onClose, scrollRef });
 
   useMarketPolling<{ points: TrendPoint[] }>(
     open ? "/api/market/series?board=sec-div&range=1m" : null,
@@ -81,30 +91,32 @@ export function DividendThermometerSheet({ open, onClose }: { open: boolean; onC
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
         style={{
-          opacity: visible ? 1 : 0,
-          transition: "opacity 360ms var(--ease-apple-sheet)",
+          opacity: backdropOpacity,
+          transition: backdropTransition,
         }}
       />
 
       <section
+        {...sheetTouchProps}
         onClick={(event) => event.stopPropagation()}
         className="relative z-10 w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-t-[24px] border-t border-[var(--border)] bg-[var(--surface)] shadow-2xl sm:rounded-[24px] sm:border"
         style={{
-          transform: visible ? "translate3d(0, 0, 0)" : "translate3d(0, 100%, 0)",
-          transition: visible
-            ? "transform 480ms var(--ease-apple-sheet)"
-            : "transform 340ms var(--ease-apple-sheet)",
+          transform: sheetTransform,
+          transition: sheetTransition,
           willChange: "transform",
         }}
       >
-        <div className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1">
+        <div
+          {...handleProps}
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"
             style={{
               backgroundColor: "var(--surface)",
               opacity: scrolled ? 0 : 1,
-              transition: "opacity 360ms var(--ease-apple)",
+              transition: "opacity 320ms var(--ease-apple)",
             }}
           />
           <div
@@ -113,7 +125,7 @@ export function DividendThermometerSheet({ open, onClose }: { open: boolean; onC
             style={{
               background: "var(--sheet-veil)",
               opacity: scrolled ? 1 : 0,
-              transition: "opacity 360ms var(--ease-apple)",
+              transition: "opacity 320ms var(--ease-apple)",
             }}
           />
           <button
@@ -127,6 +139,7 @@ export function DividendThermometerSheet({ open, onClose }: { open: boolean; onC
         </div>
 
         <div
+          ref={scrollRef}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
           className="flex-1 overflow-y-auto overscroll-contain space-y-3 px-4 pt-1 pb-[calc(18px+var(--safe-b))] sm:px-5 sm:pb-5"
         >

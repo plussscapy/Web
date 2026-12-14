@@ -2,9 +2,10 @@
 
 import { PublishedTime } from "@/components/PublishedTime";
 import { ArticleSourceBadge } from "@/components/ArticleSourceBadge";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { Article } from "@/lib/types";
 import { useAppState } from "./AppProviders";
+import { useSheetDragDismiss } from "./useSheetDragDismiss";
 import { EditorialCover } from "./EditorialCover";
 
 import { SavedContent } from "./SavedContent";
@@ -49,6 +50,15 @@ export function HistorySheet({ open, onClose, onCleared, saved = false }: Histor
   const [rendered, setRendered] = useState(false);
   const [visible, setVisible] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const {
+    handleProps,
+    sheetTouchProps,
+    sheetTransform,
+    sheetTransition,
+    backdropOpacity,
+    backdropTransition,
+  } = useSheetDragDismiss({ open, visible, onDismiss: onClose, scrollRef });
 
   useEffect(() => {
     if (open) {
@@ -96,31 +106,33 @@ export function HistorySheet({ open, onClose, onCleared, saved = false }: Histor
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
         style={{
-          opacity: visible ? 1 : 0,
-          transition: "opacity 420ms var(--ease-apple-sheet)",
+          opacity: backdropOpacity,
+          transition: backdropTransition,
         }}
       />
 
       <div
+        {...sheetTouchProps}
         className="relative z-10 w-full md:max-w-[680px] h-[82dvh] rounded-t-[24px] overflow-hidden flex flex-col border-t md:border-x shadow-2xl"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: visible ? "translate3d(0, 0, 0)" : "translate3d(0, 100%, 0)",
-          transition: visible
-            ? "transform 520ms var(--ease-apple-sheet)"
-            : "transform 380ms var(--ease-apple-sheet)",
+          transform: sheetTransform,
+          transition: sheetTransition,
           willChange: "transform",
         }}
       >
-        <div className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1.5">
+        <div
+          {...handleProps}
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1.5 touch-none cursor-grab active:cursor-grabbing"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"
             style={{
               backgroundColor: "var(--surface)",
               opacity: scrolled ? 0 : 1,
-              transition: "opacity 420ms var(--ease-apple)",
+              transition: "opacity 320ms var(--ease-apple)",
             }}
           />
           <div
@@ -129,7 +141,7 @@ export function HistorySheet({ open, onClose, onCleared, saved = false }: Histor
             style={{
               background: "var(--sheet-veil)",
               opacity: scrolled ? 1 : 0,
-              transition: "opacity 440ms var(--ease-apple)",
+              transition: "opacity 320ms var(--ease-apple)",
             }}
           />
           <button
@@ -146,6 +158,7 @@ export function HistorySheet({ open, onClose, onCleared, saved = false }: Histor
         </div>
 
         <div
+          ref={scrollRef}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
           className="flex-1 overflow-y-auto overscroll-contain px-4 md:px-6 pt-1 pb-[calc(32px+var(--safe-b))]"
         >

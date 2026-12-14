@@ -172,6 +172,8 @@ export function ArticleSheetModal() {
     if (dy > 0) {
       setDragging(true);
       setDragY(dy);
+    } else if (dragging) {
+      setDragY(-Math.min(Math.abs(dy) * 0.16, 20));
     }
   };
 
@@ -182,15 +184,15 @@ export function ArticleSheetModal() {
     dragStartYRef.current = null;
     setDragging(false);
 
-    if (dragY > 110 || velocity > 0.65) {
+    if (dragY > 100 || (dragY > 28 && velocity > 0.55)) {
       closeArticle();
     } else {
       setDragY(0);
     }
   };
 
-  const sheetTranslate = !visible ? "100%" : `${dragY}px`;
-  const backdropOpacity = !visible ? 0 : Math.max(0.15, 1 - dragY / 520);
+  const sheetTranslate = !visible ? "100%" : `${dragY.toFixed(1)}px`;
+  const backdropOpacity = !visible ? 0 : Math.max(0.14, 1 - Math.max(0, dragY) / 480);
 
   return (
     <div
@@ -206,7 +208,11 @@ export function ArticleSheetModal() {
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
         style={{
           opacity: backdropOpacity,
-          transition: dragging ? "none" : "opacity 440ms var(--ease-apple-sheet)",
+          transition: dragging
+            ? "none"
+            : visible
+              ? "opacity 360ms var(--ease-apple-sheet)"
+              : "opacity 240ms var(--ease-apple-exit)",
         }}
       />
 
@@ -223,8 +229,8 @@ export function ArticleSheetModal() {
           transition: dragging
             ? "none"
             : visible
-              ? "transform 520ms var(--ease-apple-sheet)"
-              : "transform 380ms var(--ease-apple-sheet)",
+              ? "transform 420ms var(--ease-apple-sheet)"
+              : "transform 260ms var(--ease-apple-exit)",
           willChange: "transform",
         }}
       >

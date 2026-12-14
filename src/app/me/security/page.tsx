@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppState } from "@/components/AppProviders";
 import { FloatingMastheadShell } from "@/components/FloatingMastheadShell";
+import { GlassToast } from "@/components/GlassToast";
 import { EmailAutocompleteInput } from "@/components/auth/EmailAutocompleteInput";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { MIN_PASSWORD_LENGTH, setMeFlashToast } from "@/components/auth/types";
@@ -609,14 +610,20 @@ export default function AccountSecurityPage() {
                     <Chevron open={openPanel === "email"} />
                   </button>
 
-                  {openPanel === "email" && (
-                    <form
-                      method="post"
-                      onSubmit={(e) => void handleChangeEmail(e)}
-                      noValidate
-                      className="anim-fade-soft px-4 pb-5 pt-2 border-t space-y-3.5"
-                      style={{ borderColor: "var(--border)" }}
-                    >
+                  <div
+                    className="collapsible-grid"
+                    data-open={openPanel === "email" ? "true" : "false"}
+                    aria-hidden={openPanel !== "email"}
+                    inert={openPanel !== "email" ? true : undefined}
+                  >
+                    <div className="collapsible-inner">
+                      <form
+                        method="post"
+                        onSubmit={(e) => void handleChangeEmail(e)}
+                        noValidate
+                        className="px-4 pb-5 pt-2 border-t space-y-3.5"
+                        style={{ borderColor: "var(--border)" }}
+                      >
                       {emailError && (
                         <div
                           role="alert"
@@ -701,8 +708,9 @@ export default function AccountSecurityPage() {
                           <span>{emailPending ? "保存中…" : "确认修改"}</span>
                         </button>
                       </div>
-                    </form>
-                  )}
+                      </form>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Change Password Row + Expandable Form */}
@@ -724,14 +732,20 @@ export default function AccountSecurityPage() {
                     <Chevron open={openPanel === "password"} />
                   </button>
 
-                  {openPanel === "password" && (
-                    <form
-                      method="post"
-                      onSubmit={(e) => void handleChangePassword(e)}
-                      noValidate
-                      className="anim-fade-soft px-4 pb-5 pt-2 border-t space-y-3.5"
-                      style={{ borderColor: "var(--border)" }}
-                    >
+                  <div
+                    className="collapsible-grid"
+                    data-open={openPanel === "password" ? "true" : "false"}
+                    aria-hidden={openPanel !== "password"}
+                    inert={openPanel !== "password" ? true : undefined}
+                  >
+                    <div className="collapsible-inner">
+                      <form
+                        method="post"
+                        onSubmit={(e) => void handleChangePassword(e)}
+                        noValidate
+                        className="px-4 pb-5 pt-2 border-t space-y-3.5"
+                        style={{ borderColor: "var(--border)" }}
+                      >
                       {pwdError && (
                         <div
                           role="alert"
@@ -861,8 +875,9 @@ export default function AccountSecurityPage() {
                           <span>{pwdPending ? "保存中…" : "确认修改"}</span>
                         </button>
                       </div>
-                    </form>
-                  )}
+                      </form>
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
@@ -1323,26 +1338,17 @@ export default function AccountSecurityPage() {
         </div>
       )}
 
-      {/* Consistent Top-Center Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="anim-toast-drop glass-toast fixed left-1/2 top-[36px] z-50 flex items-center gap-2 px-4 h-10 rounded-full"
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: "var(--brand)" }}
-            aria-hidden="true"
-          />
-          <span
-            className="text-[13px] font-medium whitespace-nowrap"
-            style={{ color: "var(--text)" }}
-          >
-            {toastMessage}
-          </span>
-        </div>
-      )}
+      {/* Consistent Top-Center Soft-Glass Toast with smooth exit & swipe-up dismiss */}
+      <GlassToast
+        message={toastMessage}
+        onDismiss={() => {
+          if (toastTimerRef.current) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToastMessage(null);
+        }}
+      />
     </div>
   );
 }

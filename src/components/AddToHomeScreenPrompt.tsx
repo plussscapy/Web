@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { GlassToast } from "./GlassToast";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -500,26 +501,18 @@ export function AddToHomeScreenPrompt() {
         </div>
       )}
 
-      {/* Top-Center Success Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="anim-toast-drop glass-toast fixed left-1/2 top-[36px] z-[70] flex items-center gap-2 px-4 h-10 rounded-full"
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: "var(--brand)" }}
-            aria-hidden="true"
-          />
-          <span
-            className="text-[13px] font-medium whitespace-nowrap"
-            style={{ color: "var(--text)" }}
-          >
-            {toastMessage}
-          </span>
-        </div>
-      )}
+      {/* Top-Center Success Soft-Glass Toast */}
+      <GlassToast
+        message={toastMessage}
+        zIndexClass="z-[70]"
+        onDismiss={() => {
+          if (toastTimerRef.current) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToastMessage(null);
+        }}
+      />
     </>
   );
 }

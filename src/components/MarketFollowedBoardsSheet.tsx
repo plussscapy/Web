@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { RollingPrice } from "@/components/RollingPrice";
+import { useSheetDragDismiss } from "@/components/useSheetDragDismiss";
 import {
   FEATURED_MARKET_BOARD_COUNT,
   type MarketIndexData,
@@ -81,6 +82,15 @@ export function MarketFollowedBoardsSheet({
   const [scrolled, setScrolled] = useState(false);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const {
+    handleProps,
+    sheetTouchProps,
+    sheetTransform,
+    sheetTransition,
+    backdropOpacity,
+    backdropTransition,
+  } = useSheetDragDismiss({ open, visible, onDismiss: onClose, scrollRef });
 
   useEffect(() => {
     if (open) {
@@ -135,25 +145,27 @@ export function MarketFollowedBoardsSheet({
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
         style={{
-          opacity: visible ? 1 : 0,
-          transition: "opacity 360ms var(--ease-apple-sheet)",
+          opacity: backdropOpacity,
+          transition: backdropTransition,
         }}
       />
 
       <div
+        {...sheetTouchProps}
         className="relative z-10 w-full md:max-w-[560px] h-[80dvh] md:h-[min(680px,82dvh)] rounded-t-[24px] md:rounded-[24px] overflow-hidden flex flex-col border-t md:border shadow-2xl"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: visible ? "translate3d(0, 0, 0)" : "translate3d(0, 100%, 0)",
-          transition: visible
-            ? "transform 480ms var(--ease-apple-sheet)"
-            : "transform 340ms var(--ease-apple-sheet)",
+          transform: sheetTransform,
+          transition: sheetTransition,
           willChange: "transform",
         }}
       >
         {/* Top handle */}
-        <div className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1">
+        <div
+          {...handleProps}
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"
@@ -228,6 +240,7 @@ export function MarketFollowedBoardsSheet({
 
         {/* List */}
         <div
+          ref={scrollRef}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
           className="flex-1 overflow-y-auto overscroll-contain px-5 pb-[calc(28px+var(--safe-b))] space-y-2"
         >

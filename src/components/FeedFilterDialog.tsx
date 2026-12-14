@@ -130,48 +130,57 @@ export function FeedFilterDialog({ filters, onApply }: FeedFilterDialogProps) {
                 </label>
               ))}
             </div>
-            {draft.period === "custom" && (
-              <div className="mt-3 anim-fade-soft">
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="min-w-0 text-[12px] text-[var(--muted)]">
-                    开始日期
-                    <input
-                      type="date"
-                      required
-                      value={draft.startDate}
-                      onChange={(event) => setDraft({ ...draft, startDate: event.target.value })}
-                      className="feed-filter-date"
-                    />
-                  </label>
-                  <label className="min-w-0 text-[12px] text-[var(--muted)]">
-                    结束日期
-                    <input
-                      type="date"
-                      required
-                      value={draft.endDate}
-                      onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
-                      aria-invalid={invalidRange}
-                      aria-describedby={invalidRange ? `${id}-date-error` : undefined}
-                      className="feed-filter-date"
-                    />
-                  </label>
+            <div
+              className="collapsible-grid"
+              data-open={draft.period === "custom" ? "true" : "false"}
+              aria-hidden={draft.period !== "custom"}
+              inert={draft.period !== "custom" ? true : undefined}
+            >
+              <div className="collapsible-inner">
+                <div className="pt-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="min-w-0 text-[12px] text-[var(--muted)]">
+                      开始日期
+                      <input
+                        type="date"
+                        required={draft.period === "custom"}
+                        disabled={draft.period !== "custom"}
+                        value={draft.startDate}
+                        onChange={(event) => setDraft({ ...draft, startDate: event.target.value })}
+                        className="feed-filter-date"
+                      />
+                    </label>
+                    <label className="min-w-0 text-[12px] text-[var(--muted)]">
+                      结束日期
+                      <input
+                        type="date"
+                        required={draft.period === "custom"}
+                        disabled={draft.period !== "custom"}
+                        value={draft.endDate}
+                        onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
+                        aria-invalid={invalidRange}
+                        aria-describedby={invalidRange ? `${id}-date-error` : undefined}
+                        className="feed-filter-date"
+                      />
+                    </label>
+                  </div>
+                  {draft.period === "custom" && invalidRange && (
+                    <p
+                      id={`${id}-date-error`}
+                      role="alert"
+                      className="anim-fade-soft mt-2 rounded-[10px] border px-3 py-2 text-[12.5px] font-medium"
+                      style={{
+                        backgroundColor: "var(--danger-bg)",
+                        borderColor: "var(--danger-border)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      结束日期应等于或晚于开始日期。
+                    </p>
+                  )}
                 </div>
-                {invalidRange && (
-                  <p
-                    id={`${id}-date-error`}
-                    role="alert"
-                    className="anim-fade-soft mt-2 rounded-[10px] border px-3 py-2 text-[12.5px] font-medium"
-                    style={{
-                      backgroundColor: "var(--danger-bg)",
-                      borderColor: "var(--danger-border)",
-                      color: "var(--danger)",
-                    }}
-                  >
-                    结束日期应等于或晚于开始日期。
-                  </p>
-                )}
               </div>
-            )}
+            </div>
           </fieldset>
 
           <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-xl bg-[var(--subtle)] px-3 text-sm font-medium">

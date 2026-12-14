@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useAppState } from "@/components/AppProviders";
 import { EditorialCover } from "@/components/EditorialCover";
+import { GlassToast } from "@/components/GlassToast";
 
 import type { Article } from "@/lib/types";
 
@@ -714,26 +715,17 @@ export function SavedContent({ onClose, extra }: { onClose: () => void; extra: M
         </div>
       )}
 
-      {/* 8-second Top-Center Toast (36px from top, no undo button) */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="anim-toast-drop glass-toast fixed left-1/2 top-[36px] z-50 flex items-center gap-2 px-4 h-10 rounded-full"
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: "var(--brand)" }}
-            aria-hidden="true"
-          />
-          <span
-            className="text-[13px] font-medium whitespace-nowrap"
-            style={{ color: "var(--text)" }}
-          >
-            {toastMessage}
-          </span>
-        </div>
-      )}
+      {/* 8-second Top-Center Soft-Glass Toast with smooth exit & swipe-up dismiss */}
+      <GlassToast
+        message={toastMessage}
+        onDismiss={() => {
+          if (toastTimerRef.current) {
+            window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = null;
+          }
+          setToastMessage(null);
+        }}
+      />
     </>
   );
 }

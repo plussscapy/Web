@@ -206,11 +206,18 @@ export function MacroOverview() {
             <path d="m9 18 6-6-6-6" />
           </svg>
         </button>
-        {valuationOpen && (
-          <div className="anim-fade-soft mt-2.5">
-            <ValuationRows />
+        <div
+          className="collapsible-grid"
+          data-open={valuationOpen ? "true" : "false"}
+          aria-hidden={!valuationOpen}
+          inert={!valuationOpen ? true : undefined}
+        >
+          <div className="collapsible-inner">
+            <div className="pt-2.5">
+              <ValuationRows />
+            </div>
           </div>
-        )}
+        </div>
       </div>
     </section>
   );

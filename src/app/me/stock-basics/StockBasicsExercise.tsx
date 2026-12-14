@@ -18,8 +18,21 @@ function CandlestickExercise({ open, high, low, close: initialClose }: Extract<E
       <div className={styles.candle}>
         <svg viewBox="0 0 88 106" width="88" height="106" aria-hidden="true">
           <path d="M8 14h72M8 53h72M8 92h72" stroke="var(--border-strong)" strokeDasharray="3 4" />
-          <path d="M44 14v78" stroke={color} strokeWidth="2" />
-          <rect x="30" y={Math.min(scale(open), scale(close))} width="28" height={Math.max(2, Math.abs(scale(open) - scale(close)))} rx="1" fill={color} />
+          <path
+            d="M44 14v78"
+            stroke={color}
+            strokeWidth="2"
+            style={{ transition: "stroke 180ms var(--ease-apple)" }}
+          />
+          <rect
+            x="30"
+            y={Math.min(scale(open), scale(close))}
+            width="28"
+            height={Math.max(2, Math.abs(scale(open) - scale(close)))}
+            rx="1"
+            fill={color}
+            style={{ transition: "fill 180ms var(--ease-apple)" }}
+          />
         </svg>
         <dl>
           <div><dt>开盘</dt><dd>{open.toFixed(1)}</dd></div>

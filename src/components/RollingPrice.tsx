@@ -15,6 +15,7 @@ interface RollState {
   identityKey: string;
   current: string;
   previous: string;
+  direction: "up" | "down";
   seq: number;
 }
 
@@ -26,11 +27,17 @@ function isNumericPrice(text: string): boolean {
   return /\d/.test(text);
 }
 
+function parseNumericValue(text: string): number {
+  const cleaned = text.replace(/[^0-9.-]/g, "");
+  const n = Number.parseFloat(cleaned);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 /**
  * Displays a formatted price with tabular fixed-width digits and commas.
  * Whenever the actual quote for the same `identityKey` changes, only the
- * changed digits roll smoothly upward from bottom to top. Unchanged quotes
- * and symbol switches render immediately with zero flicker.
+ * changed digits roll smoothly in the direction of change (up on rise, down on drop).
+ * Unchanged quotes and symbol switches render immediately with zero flicker.
  */
 export function RollingPrice({
   value,
@@ -42,6 +49,7 @@ export function RollingPrice({
     identityKey,
     current: value,
     previous: value,
+    direction: "up",
     seq: 0,
   }));
 
@@ -50,14 +58,20 @@ export function RollingPrice({
       identityKey,
       current: value,
       previous: value,
+      direction: "up",
       seq: 0,
     });
   } else if (roll.current !== value) {
     const canAnimate = isNumericPrice(roll.current) && isNumericPrice(value);
+    const prevNum = parseNumericValue(roll.current);
+    const nextNum = parseNumericValue(value);
+    const direction: "up" | "down" =
+      Number.isFinite(prevNum) && Number.isFinite(nextNum) && nextNum < prevNum ? "down" : "up";
     setRoll({
       identityKey,
       current: value,
       previous: canAnimate ? roll.current : value,
+      direction,
       seq: canAnimate ? roll.seq + 1 : 0,
     });
   }
@@ -65,6 +79,7 @@ export function RollingPrice({
   const chars = Array.from(roll.current);
   const prevChars = Array.from(roll.previous);
   const shouldDiff = roll.seq > 0 && roll.current !== roll.previous;
+  const rollingDown = roll.direction === "down";
 
   return (
     <span
@@ -101,13 +116,13 @@ export function RollingPrice({
               <span className="invisible select-none">{char}</span>
               <span
                 key={`roll-${rightIndex}-${roll.seq}`}
-                className="rolling-digit-track absolute inset-x-0 top-0 flex flex-col"
+                className={`${rollingDown ? "rolling-digit-track-down" : "rolling-digit-track"} absolute inset-x-0 top-0 flex flex-col`}
               >
                 <span className="flex items-center justify-center h-[1.12em] leading-[1.12]">
-                  {fromGlyph}
+                  {rollingDown ? char : fromGlyph}
                 </span>
                 <span className="flex items-center justify-center h-[1.12em] leading-[1.12]">
-                  {char}
+                  {rollingDown ? fromGlyph : char}
                 </span>
               </span>
             </span>

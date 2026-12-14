@@ -686,29 +686,7 @@
   transform: scale(0.985);
 }
 
-/* Activation dialog: mobile bottom sheet -> desktop centered modal */
-@keyframes stockSheetRise {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 22px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes stockModalFade {
-  from {
-    opacity: 0;
-    transform: translateY(calc(-50% + 10px)) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(-50%) scale(1);
-  }
-}
-
+/* Activation & course info dialogs: mobile bottom sheet -> desktop centered modal with smooth exit */
 .dialog {
   --stock-error: var(--danger, #b91c1c);
   --stock-error-bg: var(--danger-bg, #fef2f2);
@@ -724,14 +702,29 @@
   overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-bottom: none;
-  border-radius: 20px 20px 0 0;
+  border-radius: 24px 24px 0 0;
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 -12px 36px rgba(15, 23, 42, 0.2);
+  transform: translate3d(0, 100%, 0);
+  transition:
+    transform 260ms var(--ease-apple-exit),
+    overlay 260ms allow-discrete,
+    display 260ms allow-discrete;
 }
 
 .dialog[open] {
-  animation: stockSheetRise 260ms var(--ease-apple-sheet) both;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 380ms var(--ease-apple-sheet),
+    overlay 380ms allow-discrete,
+    display 380ms allow-discrete;
+}
+
+@starting-style {
+  .dialog[open] {
+    transform: translate3d(0, 100%, 0);
+  }
 }
 
 :global(html[data-theme="dark"]) .dialog {
@@ -742,12 +735,38 @@
 }
 
 .dialog::backdrop {
+  background: rgba(15, 23, 42, 0);
+  -webkit-backdrop-filter: blur(0px);
+  backdrop-filter: blur(0px);
+  transition:
+    background-color 220ms var(--ease-apple-exit),
+    backdrop-filter 220ms var(--ease-apple-exit),
+    -webkit-backdrop-filter 220ms var(--ease-apple-exit),
+    overlay 260ms allow-discrete,
+    display 260ms allow-discrete;
+}
+
+.dialog[open]::backdrop {
   background: rgba(15, 23, 42, 0.38);
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
+  transition:
+    background-color 300ms var(--ease-apple-sheet),
+    backdrop-filter 300ms var(--ease-apple-sheet),
+    -webkit-backdrop-filter 300ms var(--ease-apple-sheet),
+    overlay 380ms allow-discrete,
+    display 380ms allow-discrete;
 }
 
-:global(html[data-theme="dark"]) .dialog::backdrop {
+@starting-style {
+  .dialog[open]::backdrop {
+    background: rgba(15, 23, 42, 0);
+    -webkit-backdrop-filter: blur(0px);
+    backdrop-filter: blur(0px);
+  }
+}
+
+:global(html[data-theme="dark"]) .dialog[open]::backdrop {
   background: rgba(4, 8, 16, 0.68);
 }
 
@@ -972,17 +991,36 @@
 @media (min-width: 640px) {
   .dialog {
     inset: calc(var(--stock-viewport-top, 0px) + var(--stock-viewport-height, 100dvh) / 2) 0 auto;
-    transform: translateY(-50%);
     width: min(440px, calc(100% - 32px));
     max-height: calc(var(--stock-viewport-height, 100dvh) - max(32px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 16px));
     margin: 0 auto;
     border: 1px solid var(--border);
-    border-radius: 18px;
+    border-radius: 20px;
     box-shadow: 0 20px 56px rgba(15, 23, 42, 0.24);
+    opacity: 0;
+    transform: translateY(calc(-50% + 10px)) scale(0.975);
+    transition:
+      opacity 220ms var(--ease-apple-exit),
+      transform 240ms var(--ease-apple-exit),
+      overlay 240ms allow-discrete,
+      display 240ms allow-discrete;
   }
 
   .dialog[open] {
-    animation: stockModalFade 220ms var(--ease-apple) both;
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+    transition:
+      opacity 260ms var(--ease-apple),
+      transform 300ms var(--ease-apple),
+      overlay 300ms allow-discrete,
+      display 300ms allow-discrete;
+  }
+
+  @starting-style {
+    .dialog[open] {
+      opacity: 0;
+      transform: translateY(calc(-50% + 10px)) scale(0.975);
+    }
   }
 
   :global(html[data-theme="dark"]) .dialog {

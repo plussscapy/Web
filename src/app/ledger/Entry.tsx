@@ -34,13 +34,38 @@ export function Entry({
   const [cost, setCost] = useState(current ? String(current.cost) : "");
   const [remove, setRemove] = useState(false);
   const worker = useRef<import("tesseract.js").Worker | null>(null);
+  const closingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const requestClose = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const el = dialog.current;
+    if (el?.open) el.close();
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      close();
+      return;
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      close();
+    }, 260);
+  };
+
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      el.close();
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (el.open) el.close();
       document.body.style.overflow = old;
       void worker.current?.terminate();
       worker.current = null;
@@ -138,7 +163,10 @@ export function Entry({
       ref={dialog}
       className={s.dialog}
       aria-labelledby="entry-title"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        requestClose();
+      }}
       onClick={(e) => {
         if (e.target === dialog.current) {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -148,14 +176,14 @@ export function Entry({
             e.clientY < rect.top ||
             e.clientY > rect.bottom
           )
-            close();
+            requestClose();
         }
       }}
     >
       <div className={s.sheetHandle} aria-hidden="true" />
       <div className={s.line}>
         <h2 id="entry-title">{current ? "编辑持仓" : editor.screenshot ? "截图导入" : "添加持仓"}</h2>
-        <button type="button" className={s.closeButton} aria-label="关闭" onClick={close}>
+        <button type="button" className={s.closeButton} aria-label="关闭" onClick={requestClose}>
           <svg
             width="18"
             height="18"
@@ -310,7 +338,8 @@ export function Entry({
             setError("请核对份额和单位成本");
             return;
           }
-          if (save(current ? holdings.map((h) => (h === current ? item : h)) : [item, ...holdings])) close();
+          if (save(current ? holdings.map((h) => (h === current ? item : h)) : [item, ...holdings]))
+            requestClose();
           else setError("本机存储不可用，未能保存。");
         }}
       >
@@ -359,7 +388,7 @@ export function Entry({
           </div>
         )}
         <div className={s.actions}>
-          <button type="button" className={s.secondary} onClick={close}>
+          <button type="button" className={s.secondary} onClick={requestClose}>
             取消
           </button>
           <button
@@ -385,7 +414,7 @@ export function Entry({
               setRemove(true);
               return;
             }
-            if (save(holdings.filter((h) => h !== current))) close();
+            if (save(holdings.filter((h) => h !== current))) requestClose();
             else setError("本机存储不可用，未能删除。");
           }}
         >
