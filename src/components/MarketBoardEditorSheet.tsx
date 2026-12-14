@@ -135,13 +135,16 @@ export function MarketBoardEditorSheet({
     onClose();
   }, [clearPendingDrag, onClose]);
 
-  const {
-    handleProps,
-    sheetTransform,
-    sheetTransition,
-    backdropOpacity,
-    backdropTransition,
-  } = useSheetDragDismiss({ open, visible, onDismiss: handleCancel });
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const { handleProps } = useSheetDragDismiss({
+    open,
+    rendered,
+    visible,
+    onDismiss: handleCancel,
+    sheetRef,
+    backdropRef,
+  });
 
   const handleConfirm = useCallback(() => {
     clearPendingDrag();
@@ -500,29 +503,25 @@ export function MarketBoardEditorSheet({
       </div>
 
       <div
+        ref={backdropRef}
         onClick={handleCancel}
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
-        style={{
-          opacity: backdropOpacity,
-          transition: backdropTransition,
-        }}
       />
 
       <div
+        ref={sheetRef}
         className="relative z-10 w-full md:max-w-[600px] h-[86dvh] md:h-[min(740px,86dvh)] rounded-t-[24px] md:rounded-[24px] overflow-hidden flex flex-col border-t md:border shadow-2xl"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: sheetTransform,
-          transition: sheetTransition,
           willChange: "transform",
         }}
       >
         {/* Top handle + scroll veil */}
         <div
           {...handleProps}
-          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing"
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 select-none touch-none cursor-grab active:cursor-grabbing"
         >
           <div
             aria-hidden="true"
@@ -546,7 +545,7 @@ export function MarketBoardEditorSheet({
             type="button"
             onClick={handleCancel}
             aria-label="取消并关闭编辑"
-            className="relative z-10 px-6 py-1.5 rounded-full cursor-pointer"
+            className="relative z-10 px-6 py-1.5 rounded-full touch-none select-none cursor-pointer"
           >
             <span
               className="block w-10 h-1 rounded-full"

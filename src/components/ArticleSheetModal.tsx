@@ -8,6 +8,7 @@ import { useAppState } from "./AppProviders";
 import { EditorialCover } from "./EditorialCover";
 import { KeyPointsSummaryCard } from "./KeyPointsSummaryCard";
 import { ArticleBodySkeleton } from "./PageSkeletons";
+import { useSheetDragDismiss } from "./useSheetDragDismiss";
 
 // 内存缓存已拉取过的完整正文，二次打开同一篇文章秒开
 const fullArticleCache = new Map<string, Article>();
@@ -27,17 +28,25 @@ export function ArticleSheetModal() {
   } = useAppState();
   const [renderedId, setRenderedId] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
-  const [dragY, setDragY] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const [sheetScrolled, setSheetScrolled] = useState(false);
   const [bookmarkPop, setBookmarkPop] = useState(0);
   const [loadedDetail, setLoadedDetail] = useState<Article | null>(null);
   const [loadingBody, setLoadingBody] = useState(false);
   const [failedId, setFailedId] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const dragStartYRef = useRef<number | null>(null);
-  const dragStartTimeRef = useRef<number>(0);
+
+  const { handleProps, sheetTouchProps } = useSheetDragDismiss({
+    open: Boolean(activeArticleId),
+    rendered: Boolean(renderedId),
+    visible,
+    onDismiss: closeArticle,
+    sheetRef,
+    backdropRef,
+    scrollRef,
+  });
 
   const listArticle = renderedId ? getArticleById(renderedId) : undefined;
 
@@ -103,8 +112,6 @@ export function ArticleSheetModal() {
   useEffect(() => {
     if (activeArticleId) {
       setRenderedId(activeArticleId);
-      setDragY(0);
-      setDragging(false);
       setSheetScrolled(false);
       const frame = requestAnimationFrame(() => {
         requestAnimationFrame(() => setVisible(true));
@@ -116,9 +123,7 @@ export function ArticleSheetModal() {
     }
 
     setVisible(false);
-    setDragY(0);
-    setDragging(false);
-    const timer = window.setTimeout(() => setRenderedId(null), 420);
+    const timer = window.setTimeout(() => setRenderedId(null), 320);
     return () => window.clearTimeout(timer);
   }, [activeArticleId]);
 
@@ -159,41 +164,6 @@ export function ArticleSheetModal() {
   );
   const related = article ? getRelatedArticles(article, 4) : [];
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const scrollEl = scrollRef.current;
-    if (scrollEl && scrollEl.scrollTop > 2) return;
-    dragStartYRef.current = e.touches[0].clientY;
-    dragStartTimeRef.current = Date.now();
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (dragStartYRef.current === null) return;
-    const dy = e.touches[0].clientY - dragStartYRef.current;
-    if (dy > 0) {
-      setDragging(true);
-      setDragY(dy);
-    } else if (dragging) {
-      setDragY(-Math.min(Math.abs(dy) * 0.16, 20));
-    }
-  };
-
-  const handleTouchEnd = () => {
-    if (dragStartYRef.current === null) return;
-    const elapsed = Math.max(Date.now() - dragStartTimeRef.current, 1);
-    const velocity = dragY / elapsed;
-    dragStartYRef.current = null;
-    setDragging(false);
-
-    if (dragY > 100 || (dragY > 28 && velocity > 0.55)) {
-      closeArticle();
-    } else {
-      setDragY(0);
-    }
-  };
-
-  const sheetTranslate = !visible ? "100%" : `${dragY.toFixed(1)}px`;
-  const backdropOpacity = !visible ? 0 : Math.max(0.14, 1 - Math.max(0, dragY) / 480);
-
   return (
     <div
       role="dialog"
@@ -203,39 +173,28 @@ export function ArticleSheetModal() {
     >
       {/* Dimmed frosted backdrop: tap anywhere outside to dismiss */}
       <div
+        ref={backdropRef}
         onClick={closeArticle}
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
-        style={{
-          opacity: backdropOpacity,
-          transition: dragging
-            ? "none"
-            : visible
-              ? "opacity 360ms var(--ease-apple-sheet)"
-              : "opacity 240ms var(--ease-apple-exit)",
-        }}
       />
 
       {/* Bottom-up Apple-style modal sheet */}
       <div
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
+        ref={sheetRef}
+        {...sheetTouchProps}
         className="relative z-10 w-full md:max-w-[740px] h-[92dvh] md:h-[89dvh] rounded-t-[24px] overflow-hidden flex flex-col border-t md:border-x shadow-2xl"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: `translate3d(0, ${sheetTranslate}, 0)`,
-          transition: dragging
-            ? "none"
-            : visible
-              ? "transform 420ms var(--ease-apple-sheet)"
-              : "transform 260ms var(--ease-apple-exit)",
           willChange: "transform",
         }}
       >
         {/* Minimal iOS grab handle + single continuous gradient veil (zero seam) */}
-        <div className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1.5">
+        <div
+          {...handleProps}
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1.5 select-none touch-none cursor-grab active:cursor-grabbing"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-0"
@@ -259,7 +218,7 @@ export function ArticleSheetModal() {
             type="button"
             onClick={closeArticle}
             aria-label="关闭文章详情"
-            className="relative z-10 px-6 py-1.5 rounded-full group cursor-pointer"
+            className="relative z-10 px-6 py-1.5 rounded-full group touch-none select-none cursor-pointer"
           >
             <span
               className="block w-10 h-1 rounded-full transition-colors duration-200 group-hover:opacity-80"

@@ -82,15 +82,18 @@ export function MarketFollowedBoardsSheet({
   const [scrolled, setScrolled] = useState(false);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const {
-    handleProps,
-    sheetTouchProps,
-    sheetTransform,
-    sheetTransition,
-    backdropOpacity,
-    backdropTransition,
-  } = useSheetDragDismiss({ open, visible, onDismiss: onClose, scrollRef });
+  const { handleProps, sheetTouchProps } = useSheetDragDismiss({
+    open,
+    rendered,
+    visible,
+    onDismiss: onClose,
+    sheetRef,
+    backdropRef,
+    scrollRef,
+  });
 
   useEffect(() => {
     if (open) {
@@ -141,30 +144,26 @@ export function MarketFollowedBoardsSheet({
       className="fixed inset-0 z-50 flex items-end md:items-center justify-center"
     >
       <div
+        ref={backdropRef}
         onClick={onClose}
         aria-hidden="true"
         className="absolute inset-0 bg-black/35 backdrop-blur-[5px]"
-        style={{
-          opacity: backdropOpacity,
-          transition: backdropTransition,
-        }}
       />
 
       <div
+        ref={sheetRef}
         {...sheetTouchProps}
         className="relative z-10 w-full md:max-w-[560px] h-[80dvh] md:h-[min(680px,82dvh)] rounded-t-[24px] md:rounded-[24px] overflow-hidden flex flex-col border-t md:border shadow-2xl"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",
-          transform: sheetTransform,
-          transition: sheetTransition,
           willChange: "transform",
         }}
       >
         {/* Top handle */}
         <div
           {...handleProps}
-          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 touch-none cursor-grab active:cursor-grabbing"
+          className="relative z-20 shrink-0 flex justify-center pt-2.5 pb-1 select-none touch-none cursor-grab active:cursor-grabbing"
         >
           <div
             aria-hidden="true"
@@ -188,7 +187,7 @@ export function MarketFollowedBoardsSheet({
             type="button"
             onClick={onClose}
             aria-label="关闭全部关注"
-            className="relative z-10 px-6 py-1.5 rounded-full cursor-pointer"
+            className="relative z-10 px-6 py-1.5 rounded-full touch-none select-none cursor-pointer"
           >
             <span
               className="block w-10 h-1 rounded-full"
