@@ -1,0 +1,50 @@
+[
+  {
+    "code": "000922",
+    "name": "中证红利",
+    "source": "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/000922indicator.xls",
+    "start": "2026-11-16",
+    "end": "2026-12-11",
+    "samples": 20,
+    "pe": {
+      "value": 9.29,
+      "percentile": 5.0
+    },
+    "dividendYield": {
+      "value": 4.49,
+      "percentile": 100.0
+    }
+  },
+  {
+    "code": "000300",
+    "name": "沪深300",
+    "source": "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/000300indicator.xls",
+    "start": "2026-11-16",
+    "end": "2026-12-11",
+    "samples": 20,
+    "pe": {
+      "value": 13.71,
+      "percentile": 20.0
+    },
+    "dividendYield": {
+      "value": 3.02,
+      "percentile": 55.0
+    }
+  },
+  {
+    "code": "000905",
+    "name": "中证500",
+    "source": "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/indicator/000905indicator.xls",
+    "start": "2026-11-16",
+    "end": "2026-12-11",
+    "samples": 20,
+    "pe": {
+      "value": 25.32,
+      "percentile": 75.0
+    },
+    "dividendYield": {
+      "value": 1.66,
+      "percentile": 30.0
+    }
+  }
+]

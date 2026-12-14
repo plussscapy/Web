@@ -1,4 +1,5 @@
 import { d1Batch, d1Execute, d1Query, isD1Configured, type D1Param } from "@/lib/db/d1-client";
+import { normalizeUserAvatar } from "@/lib/db/user-avatar";
 import {
   SITE_CONFIG,
   type MarketColorScheme,
@@ -6,8 +7,7 @@ import {
   type ThemeMode,
   type UserAvatarConfig,
 } from "@/lib/site-config";
-
-export const MAX_HISTORY_ITEMS = 20;
+import { MAX_HISTORY_ITEMS, recentArticleIds } from "@/lib/reading-history";
 
 export const DEFAULT_USER_AVATAR: UserAvatarConfig = {
   type: "preset",
@@ -22,7 +22,6 @@ export interface CloudUserState {
   marketColor: MarketColorScheme;
   fontSize: ReaderFontSize;
   autoSummary: boolean;
-  disabledSourceIds: string[];
   marketBoardIds: string[];
   marketWatchlistIds: string[];
   bookmarks: string[];
@@ -37,7 +36,6 @@ export interface UserProfilePatch {
   marketColor?: MarketColorScheme;
   fontSize?: ReaderFontSize;
   autoSummary?: boolean;
-  disabledSourceIds?: string[];
   marketBoardIds?: string[];
   marketWatchlistIds?: string[];
 }
@@ -50,7 +48,6 @@ interface UserProfileRow {
   market_color: string;
   font_size: string;
   auto_summary: number;
-  disabled_sources_json: string;
   market_board_ids_json: string;
   market_watchlist_json: string;
 }
@@ -74,14 +71,7 @@ function parseJsonArray(raw: string | null | undefined): string[] {
 function parseAvatar(raw: string | null | undefined): UserAvatarConfig {
   if (!raw) return DEFAULT_USER_AVATAR;
   try {
-    const parsed = JSON.parse(raw) as Partial<UserAvatarConfig>;
-    if (parsed && (parsed.type === "preset" || parsed.type === "image")) {
-      return {
-        type: parsed.type,
-        presetId: typeof parsed.presetId === "string" ? parsed.presetId : "cobalt",
-        imageDataUrl: typeof parsed.imageDataUrl === "string" ? parsed.imageDataUrl : undefined,
-      };
-    }
+    return normalizeUserAvatar(JSON.parse(raw)) ?? DEFAULT_USER_AVATAR;
   } catch {
     // fallback
   }
@@ -97,7 +87,6 @@ export function buildDefaultUserState(userId: string): CloudUserState {
     marketColor: "cn",
     fontSize: "normal",
     autoSummary: true,
-    disabledSourceIds: [],
     marketBoardIds: [],
     marketWatchlistIds: [],
     bookmarks: [],
@@ -121,7 +110,7 @@ export async function getUserState(userId: string): Promise<CloudUserState> {
       params: [userId],
     },
     {
-      sql: `SELECT article_id FROM user_reading_history WHERE user_id = ? ORDER BY viewed_at DESC LIMIT ?`,
+      sql: `SELECT article_id FROM user_reading_history WHERE user_id = ? ORDER BY viewed_at DESC, rowid DESC LIMIT ?`,
       params: [userId, MAX_HISTORY_ITEMS],
     },
   ]);
@@ -153,7 +142,6 @@ export async function getUserState(userId: string): Promise<CloudUserState> {
     marketColor,
     fontSize,
     autoSummary: Boolean(profile.auto_summary),
-    disabledSourceIds: parseJsonArray(profile.disabled_sources_json),
     marketBoardIds: parseJsonArray(profile.market_board_ids_json),
     marketWatchlistIds: parseJsonArray(profile.market_watchlist_json),
     bookmarks,
@@ -162,7 +150,7 @@ export async function getUserState(userId: string): Promise<CloudUserState> {
   };
 }
 
-async function ensureUserProfileRow(userId: string): Promise<void> {
+export async function ensureUserProfileRow(userId: string): Promise<void> {
   await d1Execute(
     `INSERT OR IGNORE INTO user_profiles (user_id, user_name, avatar_json) VALUES (?, ?, ?)`,
     [userId, SITE_CONFIG.defaultUserName, JSON.stringify(DEFAULT_USER_AVATAR)]
@@ -206,10 +194,6 @@ export async function patchUserProfile(
     updates.push("auto_summary = ?");
     params.push(patch.autoSummary ? 1 : 0);
   }
-  if (Array.isArray(patch.disabledSourceIds)) {
-    updates.push("disabled_sources_json = ?");
-    params.push(JSON.stringify(patch.disabledSourceIds));
-  }
   if (Array.isArray(patch.marketBoardIds)) {
     updates.push("market_board_ids_json = ?");
     params.push(JSON.stringify(patch.marketBoardIds));
@@ -230,52 +214,34 @@ export async function patchUserProfile(
 
 export async function toggleUserBookmark(
   userId: string,
-  articleId: string
+  articleId: string,
+  bookmarked?: boolean,
 ): Promise<{ bookmarked: boolean; bookmarks: string[]; bookmarkCount?: number }> {
   if (!isD1Configured()) {
-    return { bookmarked: true, bookmarks: [articleId] };
+    const next = bookmarked ?? true;
+    return { bookmarked: next, bookmarks: next ? [articleId] : [] };
   }
 
   await ensureUserProfileRow(userId);
 
-  const existing = await d1Query<{ article_id: string }>(
-    `SELECT article_id FROM user_bookmarks WHERE user_id = ? AND article_id = ? LIMIT 1`,
-    [userId, articleId]
-  );
+  const willBookmark = bookmarked ?? (await d1Query<IdRow>(
+    "SELECT article_id FROM user_bookmarks WHERE user_id = ? AND article_id = ? LIMIT 1",
+    [userId, articleId],
+  )).length === 0;
 
-  const willBookmark = existing.length === 0;
-
-  if (willBookmark) {
-    await d1Batch([
-      {
-        sql: `INSERT OR REPLACE INTO user_bookmarks (user_id, article_id, created_at) VALUES (?, ?, datetime('now'))`,
-        params: [userId, articleId],
-      },
-      {
-        sql: `UPDATE articles SET bookmark_count = bookmark_count + 1, updated_at = datetime('now') WHERE id = ?`,
-        params: [articleId],
-      },
-    ]);
-  } else {
-    await d1Batch([
-      {
-        sql: `DELETE FROM user_bookmarks WHERE user_id = ? AND article_id = ?`,
-        params: [userId, articleId],
-      },
-      {
-        sql: `UPDATE articles SET bookmark_count = MAX(0, bookmark_count - 1), updated_at = datetime('now') WHERE id = ?`,
-        params: [articleId],
-      },
-    ]);
-  }
-
-  const [bookmarksRes, countRes] = await d1Batch([
+  const [, bookmarksRes, countRes] = await d1Batch([
+    {
+      sql: willBookmark
+        ? "INSERT OR IGNORE INTO user_bookmarks (user_id, article_id) VALUES (?, ?)"
+        : "DELETE FROM user_bookmarks WHERE user_id = ? AND article_id = ?",
+      params: [userId, articleId],
+    },
     {
       sql: `SELECT article_id FROM user_bookmarks WHERE user_id = ? ORDER BY created_at DESC`,
       params: [userId],
     },
     {
-      sql: `SELECT bookmark_count FROM articles WHERE id = ? LIMIT 1`,
+      sql: `SELECT COUNT(*) AS bookmark_count FROM user_bookmarks WHERE article_id = ?`,
       params: [articleId],
     },
   ]);
@@ -284,7 +250,7 @@ export async function toggleUserBookmark(
   const countRow = countRes?.results?.[0] as { bookmark_count?: number } | undefined;
 
   return {
-    bookmarked: willBookmark,
+    bookmarked: bookmarks.includes(articleId),
     bookmarks,
     bookmarkCount:
       typeof countRow?.bookmark_count === "number" ? countRow.bookmark_count : undefined,
@@ -312,15 +278,14 @@ export async function clearUserBookmarks(userId: string): Promise<void> {
   await d1Execute(`DELETE FROM user_bookmarks WHERE user_id = ?`, [userId]);
 }
 
-export async function recordReadingHistory(userId: string, articleId: string): Promise<string[]> {
-  if (!isD1Configured()) return [articleId];
+export async function recordReadingHistory(userId: string, articleId: string) {
+  if (!isD1Configured()) return { historyIds: [articleId] };
 
   await ensureUserProfileRow(userId);
-  await d1Batch([
+  const [, , result, count] = await d1Batch<IdRow | { bookmark_count: number }>([
     {
-      sql: `INSERT INTO user_reading_history (user_id, article_id, viewed_at)
-            VALUES (?, ?, datetime('now'))
-            ON CONFLICT(user_id, article_id) DO UPDATE SET viewed_at = datetime('now')`,
+      sql: `INSERT OR REPLACE INTO user_reading_history (user_id, article_id, viewed_at)
+            VALUES (?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
       params: [userId, articleId],
     },
     {
@@ -329,24 +294,28 @@ export async function recordReadingHistory(userId: string, articleId: string): P
               AND article_id NOT IN (
                 SELECT article_id FROM user_reading_history
                 WHERE user_id = ?
-                ORDER BY viewed_at DESC
+                ORDER BY viewed_at DESC, rowid DESC
                 LIMIT ?
               )`,
       params: [userId, userId, MAX_HISTORY_ITEMS],
     },
+    {
+      sql: `SELECT article_id FROM user_reading_history WHERE user_id = ? ORDER BY viewed_at DESC, rowid DESC LIMIT ?`,
+      params: [userId, MAX_HISTORY_ITEMS],
+    },
+    {
+      sql: "SELECT COUNT(*) AS bookmark_count FROM user_bookmarks WHERE article_id = ?",
+      params: [articleId],
+    },
   ]);
-
-  const rows = await d1Query<IdRow>(
-    `SELECT article_id FROM user_reading_history WHERE user_id = ? ORDER BY viewed_at DESC LIMIT ?`,
-    [userId, MAX_HISTORY_ITEMS]
-  );
-  return rows.map((r) => r.article_id);
+  return {
+    historyIds: (result.results as IdRow[]).map((row) => row.article_id),
+    bookmarkCount: (count.results[0] as { bookmark_count: number } | undefined)?.bookmark_count,
+  };
 }
 
 export async function setReadingHistory(userId: string, articleIds: string[]): Promise<string[]> {
-  const uniqueIds = Array.from(
-    new Set(articleIds.filter((id) => typeof id === "string" && id))
-  ).slice(0, MAX_HISTORY_ITEMS);
+  const uniqueIds = recentArticleIds(articleIds);
   if (!isD1Configured()) return uniqueIds;
 
   await ensureUserProfileRow(userId);
@@ -374,8 +343,16 @@ export async function resetUserState(userId: string): Promise<CloudUserState> {
   await d1Batch([
     { sql: `DELETE FROM user_bookmarks WHERE user_id = ?`, params: [userId] },
     { sql: `DELETE FROM user_reading_history WHERE user_id = ?`, params: [userId] },
-    { sql: `DELETE FROM user_profiles WHERE user_id = ?`, params: [userId] },
+    {
+      sql: `INSERT INTO user_profiles (user_id, user_name, avatar_json) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+              user_name = excluded.user_name, avatar_json = excluded.avatar_json,
+              theme = excluded.theme, market_color = excluded.market_color, font_size = excluded.font_size,
+              auto_summary = excluded.auto_summary, market_board_ids_json = excluded.market_board_ids_json,
+              market_watchlist_json = excluded.market_watchlist_json, updated_at = datetime('now')`,
+      params: [userId, SITE_CONFIG.defaultUserName, JSON.stringify(DEFAULT_USER_AVATAR)],
+    },
   ]);
 
-  return buildDefaultUserState(userId);
+  return { ...buildDefaultUserState(userId), existsInCloud: true };
 }

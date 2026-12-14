@@ -1,17 +1,24 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { EtfHoldingsView } from "@/components/EtfHoldingsView";
+import { EtfRelatedNewsView } from "@/components/EtfRelatedNewsView";
+import { useMarketPolling } from "@/components/useMarketPolling";
+import type { InstrumentTrend } from "@/lib/market-holdings";
 import { useAppState } from "@/components/AppProviders";
 import {
   ALL_MARKET_BOARDS,
   ALL_WATCHLIST_CATALOG,
   DEFAULT_WATCHLIST_IDS,
+  type MarketIndexData,
   type WatchlistGroup,
   type WatchlistItem,
 } from "@/lib/market-data";
 
 interface WatchlistTabViewProps {
   onJumpToBoard: (boardId?: string) => void;
+  watchlistCatalog?: WatchlistItem[];
+  boards?: MarketIndexData[];
 }
 
 type SortField = "default" | "price" | "changePct" | "changeVal";
@@ -27,6 +34,7 @@ const WATCHLIST_GROUPS: WatchlistGroup[] = [
 ];
 
 function formatNum(val: number, decimals: number): string {
+  if (val <= 0) return "—";
   if (val >= 1000) {
     return val.toLocaleString("en-US", {
       minimumFractionDigits: decimals,
@@ -69,6 +77,25 @@ function RowSparkline({ values, color }: { values: number[]; color: string }) {
   );
 }
 
+function WatchlistInstrumentTrend({ item, color }: { item: WatchlistItem; color: string }) {
+  const [trend, setTrend] = useState<InstrumentTrend>();
+  useMarketPolling<InstrumentTrend>(
+    item.id.startsWith("idx-") ? null : `/api/market/instrument?id=${encodeURIComponent(item.id)}`,
+    setTrend,
+  );
+  if (!trend || trend.points.length < 2) return null;
+  const first = trend.points[0];
+  const last = trend.points[trend.points.length - 1];
+  return (
+    <div className="flex min-w-0 flex-col items-end" aria-label={`${item.name}分时走势`}>
+      <RowSparkline values={trend.points.map(({ value }) => value)} color={color} />
+      <span className="text-[10px] tabular-nums text-[var(--muted)]">
+        {last.time?.slice(0, 10)} {first.label}–{last.label} · {trend.timeZoneLabel}
+      </span>
+    </div>
+  );
+}
+
 function SortTriangles({ active, dir }: { active: boolean; dir: SortDir }) {
   return (
     <span className="inline-flex flex-col gap-[1.5px] ml-1 shrink-0" aria-hidden="true">
@@ -91,11 +118,13 @@ function SortTriangles({ active, dir }: { active: boolean; dir: SortDir }) {
 function WatchlistAddSheet({
   open,
   watchlistIds,
+  catalog,
   onToggleItem,
   onClose,
 }: {
   open: boolean;
   watchlistIds: string[];
+  catalog: WatchlistItem[];
   onToggleItem: (id: string) => void;
   onClose: () => void;
 }) {
@@ -134,7 +163,7 @@ function WatchlistAddSheet({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return ALL_WATCHLIST_CATALOG.filter((item) => {
+    return catalog.filter((item) => {
       if (filterGroup !== "全部" && item.group !== filterGroup) return false;
       if (!q) return true;
       return (
@@ -143,7 +172,7 @@ function WatchlistAddSheet({
         item.sector.toLowerCase().includes(q)
       );
     });
-  }, [query, filterGroup]);
+  }, [query, filterGroup, catalog]);
 
   if (!rendered) return null;
 
@@ -295,7 +324,7 @@ function WatchlistAddSheet({
                           className="font-semibold"
                           style={{ color: up ? "var(--bull-fg)" : "var(--bear-fg)" }}
                         >
-                          {formatSignedNum(item.changePct, 2, "%")}
+                          {item.price > 0 ? formatSignedNum(item.changePct, 2, "%") : "—"}
                         </span>
                       </div>
                     </div>
@@ -334,7 +363,11 @@ function WatchlistAddSheet({
   );
 }
 
-export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
+export function WatchlistTabView({
+  onJumpToBoard,
+  watchlistCatalog = ALL_WATCHLIST_CATALOG,
+  boards = ALL_MARKET_BOARDS,
+}: WatchlistTabViewProps) {
   const { marketColor, resolvedTheme, marketWatchlistIds, setMarketWatchlistIds } = useAppState();
   const [activeGroup, setActiveGroup] = useState<WatchlistGroup>("全部");
   const [sortField, setSortField] = useState<SortField>("default");
@@ -345,10 +378,10 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
 
   const watchlistIds = useMemo(() => {
     const valid = marketWatchlistIds.filter((id) =>
-      ALL_WATCHLIST_CATALOG.some((item) => item.id === id)
+      watchlistCatalog.some((item) => item.id === id)
     );
     return valid.length > 0 ? valid : DEFAULT_WATCHLIST_IDS;
-  }, [marketWatchlistIds]);
+  }, [marketWatchlistIds, watchlistCatalog]);
 
   const updateWatchlist = (nextIds: string[]) => {
     setMarketWatchlistIds(nextIds);
@@ -382,24 +415,25 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
 
   const items = useMemo(() => {
     const base = watchlistIds
-      .map((id) => ALL_WATCHLIST_CATALOG.find((item) => item.id === id))
+      .map((id) => watchlistCatalog.find((item) => item.id === id))
       .filter((item): item is WatchlistItem => Boolean(item))
       .filter((item) => (activeGroup === "全部" ? true : item.group === activeGroup));
 
     if (sortField === "default") return base;
     return [...base].sort((a, b) => {
+      if (a.price <= 0 || b.price <= 0) return Number(b.price > 0) - Number(a.price > 0);
       const av = a[sortField];
       const bv = b[sortField];
       return sortDir === "desc" ? bv - av : av - bv;
     });
-  }, [watchlistIds, activeGroup, sortField, sortDir]);
+  }, [watchlistIds, watchlistCatalog, activeGroup, sortField, sortDir]);
 
   const redHex = resolvedTheme === "dark" ? "#f87171" : "#dc2626";
   const greenHex = resolvedTheme === "dark" ? "#4ade80" : "#16a34a";
   const bullHex = marketColor === "global" ? greenHex : redHex;
   const bearHex = marketColor === "global" ? redHex : greenHex;
 
-  const macroStrip = ALL_MARKET_BOARDS.slice(0, 3);
+  const macroStrip = boards.slice(0, 3);
   const upCount = items.filter((item) => item.changePct > 0).length;
   const downCount = items.filter((item) => item.changePct < 0).length;
 
@@ -431,13 +465,13 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
                   className="text-[13.5px] font-bold tabular-nums"
                   style={{ color: up ? "var(--bull-fg)" : "var(--bear-fg)" }}
                 >
-                  {idx.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatNum(idx.price, 2)}
                 </span>
                 <span
                   className="text-[11.5px] font-semibold tabular-nums"
                   style={{ color: up ? "var(--bull-fg)" : "var(--bear-fg)" }}
                 >
-                  {formatSignedNum(idx.changePct, 2, "%")}
+                  {idx.price > 0 ? formatSignedNum(idx.changePct, 2, "%") : "—"}
                 </span>
               </button>
             );
@@ -573,16 +607,20 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
           <div className="divide-y" style={{ borderColor: "var(--border)" }}>
             {items.map((item) => {
               const up = item.changePct >= 0;
-              const colorVar = up ? "var(--bull-fg)" : "var(--bear-fg)";
+              const colorVar = item.price > 0 ? (up ? "var(--bull-fg)" : "var(--bear-fg)") : "var(--muted)";
               const preUp = item.preMarket ? item.preMarket.changePct >= 0 : true;
               const expanded = expandedId === item.id && !editMode;
               const sparkHex = up ? bullHex : bearHex;
+              const linkedBoard = item.id.startsWith("idx-")
+                ? boards.find((board) => board.id === item.id.slice(4))
+                : undefined;
 
               return (
                 <div key={item.id} style={{ borderColor: "var(--border)" }}>
                   <div
                     role="button"
                     tabIndex={0}
+                    aria-expanded={expanded}
                     onClick={() => {
                       if (!editMode) {
                         setExpandedId((prev) => (prev === item.id ? null : item.id));
@@ -698,7 +736,7 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
                         className="text-[13.5px] sm:text-[14px] font-bold leading-tight whitespace-nowrap"
                         style={{ color: colorVar }}
                       >
-                        {formatSignedNum(item.changePct, 2, "%")}
+                        {item.price > 0 ? formatSignedNum(item.changePct, 2, "%") : "—"}
                       </div>
                       {item.preMarket && (
                         <div
@@ -736,7 +774,7 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
                             className="text-[13px] sm:text-[13.5px] font-semibold leading-tight whitespace-nowrap"
                             style={{ color: colorVar }}
                           >
-                            {formatSignedNum(item.changeVal, item.decimals)}
+                            {item.price > 0 ? formatSignedNum(item.changeVal, item.decimals) : "—"}
                           </div>
                           {item.preMarket ? (
                             <div
@@ -802,7 +840,32 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
                           </span>
                         </div>
                       </div>
-                      <RowSparkline values={item.spark} color={sparkHex} />
+                      {item.updatedAt && (
+                        <div className="w-full text-[11px] tabular-nums text-[var(--muted)]">
+                          {item.quoteSource} · {item.updatedAt}
+                        </div>
+                      )}
+                      {linkedBoard && (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToBoard(linkedBoard.id)}
+                          className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-transform active:scale-95"
+                          style={{
+                            backgroundColor: "var(--brand-soft)",
+                            color: "var(--brand)",
+                          }}
+                        >
+                          <span>查看{linkedBoard.shortName}走势图</span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      )}
+                      <WatchlistInstrumentTrend key={item.id} item={item} color={sparkHex} />
+                      {item.id.startsWith("etf-") && (
+                        <>
+                          <EtfHoldingsView code={item.code} upColor={bullHex} downColor={bearHex} />
+                          <EtfRelatedNewsView key={item.code} code={item.code} />
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -829,6 +892,7 @@ export function WatchlistTabView({ onJumpToBoard }: WatchlistTabViewProps) {
       <WatchlistAddSheet
         open={addSheetOpen}
         watchlistIds={watchlistIds}
+        catalog={watchlistCatalog}
         onToggleItem={handleToggleItem}
         onClose={() => setAddSheetOpen(false)}
       />

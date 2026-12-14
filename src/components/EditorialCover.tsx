@@ -1,4 +1,6 @@
-import React from "react";
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
 import type { ArticleCover } from "@/lib/types";
 
 interface EditorialCoverProps {
@@ -87,6 +89,16 @@ function PatternSvg({ pattern }: { pattern: ArticleCover["pattern"] }) {
 }
 
 export function EditorialCover({ cover, variant = "card" }: EditorialCoverProps) {
+  const [failedImage, setFailedImage] = useState<string>();
+  const original = cover.imageUrl?.trim();
+  const imageUrl = original && original !== failedImage ? original : undefined;
+  const imageRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    const image = imageRef.current;
+    // An image can fail before React attaches the error handler.
+    if (imageUrl && image?.complete && image.naturalWidth === 0) setFailedImage(imageUrl);
+  }, [imageUrl]);
   const isThumb = variant === "thumb";
   const aspectClass = isThumb
     ? "h-full w-full"
@@ -94,19 +106,41 @@ export function EditorialCover({ cover, variant = "card" }: EditorialCoverProps)
       ? "aspect-[16/9]"
       : ASPECT_CLASS[cover.aspect];
 
-  if (cover.imageUrl) {
+  if (imageUrl) {
     return (
       <div
         className={`relative w-full overflow-hidden select-none ${aspectClass}`}
         style={{ backgroundColor: TONE_VAR[cover.tone] }}
       >
         <img
-          src={cover.imageUrl}
+          ref={imageRef}
+          key={imageUrl}
+          src={imageUrl}
           alt={cover.label}
+          referrerPolicy="no-referrer"
           loading={variant === "hero" || variant === "detail" ? "eager" : "lazy"}
           decoding="async"
+          onError={() => setFailedImage(imageUrl)}
           className="cover-art w-full h-full object-cover block"
         />
+      </div>
+    );
+  }
+
+  if (cover.sourceCover) {
+    return (
+      <div
+        aria-hidden="true"
+        data-source-cover
+        className={`flex w-full items-center justify-center overflow-hidden text-center text-white select-none ${aspectClass} ${isThumb ? "p-1.5" : "p-4"}`}
+        style={{ backgroundColor: cover.sourceCover.color }}
+      >
+        <span className={`min-w-0 max-w-full break-words [overflow-wrap:anywhere] font-bold leading-tight ${isThumb
+          ? "text-[12px] md:text-[14px]"
+          : "text-[clamp(1.375rem,5.8vw,2.5rem)]"
+        }`}>
+          {cover.sourceCover.name}
+        </span>
       </div>
     );
   }

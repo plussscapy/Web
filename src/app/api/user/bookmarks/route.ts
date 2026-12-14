@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isD1Configured } from "@/lib/db/d1-client";
-import { attachUserCookie, resolveUserSession } from "@/lib/db/user-session";
+import { resolveUserSession, userStateResponse, validateUserWrite } from "@/lib/db/user-session";
 import {
   clearUserBookmarks,
   setUserBookmarks,
@@ -10,22 +10,26 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  const { userId } = resolveUserSession(request);
   const configured = isD1Configured();
 
   try {
-    const body = (await request.json()) as { articleId?: string };
+    const session = await resolveUserSession(request);
+    const { userId } = session;
+    const errorResponse = validateUserWrite(request, session);
+    if (errorResponse) return errorResponse;
+
+    const body = (await request.json()) as { articleId?: string; bookmarked?: boolean };
     const articleId = body.articleId?.trim();
     if (!articleId) {
       return NextResponse.json({ error: "articleId is required" }, { status: 400 });
     }
 
-    const result = await toggleUserBookmark(userId, articleId);
+    const result = await toggleUserBookmark(userId, articleId, typeof body.bookmarked === "boolean" ? body.bookmarked : undefined);
     const res = NextResponse.json({
       sourceMode: configured ? "cloudflare-d1" : "local-only",
       ...result,
     });
-    return attachUserCookie(res, userId);
+    return await userStateResponse(request, res, session);
   } catch (error) {
     console.error("[API /api/user/bookmarks POST] error:", error);
     return NextResponse.json({ error: "Failed to toggle bookmark" }, { status: 500 });
@@ -33,10 +37,14 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const { userId } = resolveUserSession(request);
   const configured = isD1Configured();
 
   try {
+    const session = await resolveUserSession(request);
+    const { userId } = session;
+    const errorResponse = validateUserWrite(request, session);
+    if (errorResponse) return errorResponse;
+
     const body = (await request.json()) as { articleIds?: string[] };
     const articleIds = Array.isArray(body.articleIds) ? body.articleIds : [];
     const bookmarks = await setUserBookmarks(userId, articleIds);
@@ -44,7 +52,7 @@ export async function PUT(request: NextRequest) {
       sourceMode: configured ? "cloudflare-d1" : "local-only",
       bookmarks,
     });
-    return attachUserCookie(res, userId);
+    return await userStateResponse(request, res, session);
   } catch (error) {
     console.error("[API /api/user/bookmarks PUT] error:", error);
     return NextResponse.json({ error: "Failed to set bookmarks" }, { status: 500 });
@@ -52,16 +60,20 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const { userId } = resolveUserSession(request);
   const configured = isD1Configured();
 
   try {
+    const session = await resolveUserSession(request);
+    const { userId } = session;
+    const errorResponse = validateUserWrite(request, session);
+    if (errorResponse) return errorResponse;
+
     await clearUserBookmarks(userId);
     const res = NextResponse.json({
       sourceMode: configured ? "cloudflare-d1" : "local-only",
       bookmarks: [],
     });
-    return attachUserCookie(res, userId);
+    return await userStateResponse(request, res, session);
   } catch (error) {
     console.error("[API /api/user/bookmarks DELETE] error:", error);
     return NextResponse.json({ error: "Failed to clear bookmarks" }, { status: 500 });

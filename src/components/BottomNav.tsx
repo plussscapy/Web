@@ -1,116 +1,110 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { NEWS_SAVE_POSITION_EVENT, NEWS_SCROLL_TOP_EVENT, readNewsPosition } from "@/lib/news-position";
+import styles from "./BottomNav.module.css";
 
 const NAV_ITEMS = [
   { href: "/", label: "新闻", key: "news" },
   { href: "/market", label: "走势", key: "market" },
-  { href: "/saved", label: "收藏", key: "saved" },
+  { href: "/ledger", label: "账本", key: "ledger" },
   { href: "/me", label: "我的", key: "me" },
 ] as const;
 
-const NAV_WIDTH = 332;
 const NAV_PADDING = 4;
-const SLOT_WIDTH = (NAV_WIDTH - NAV_PADDING * 2) / NAV_ITEMS.length;
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function getRouteIndex(pathname: string): number {
   if (pathname.startsWith("/market")) return 1;
-  if (pathname.startsWith("/saved")) return 2;
+  if (pathname.startsWith("/ledger")) return 2;
   if (pathname.startsWith("/me")) return 3;
   return 0;
 }
 
 function NavIcon({
   tab,
-  active,
 }: {
   tab: (typeof NAV_ITEMS)[number]["key"];
-  active: boolean;
 }) {
-  const strokeWidth = active ? 2.1 : 1.8;
   if (tab === "news") {
     return (
       <svg
-        width="18"
-        height="18"
+        width="100%"
+        height="100%"
         viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={strokeWidth}
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fill="currentColor"
         aria-hidden="true"
       >
-        <rect x="4" y="4" width="16" height="16" rx="2" />
-        <path d="M8 9h8M8 13h8M8 17h5" />
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M7.5 3.5h9a4 4 0 0 1 4 4v9a4 4 0 0 1-4 4h-9a4 4 0 0 1-4-4v-9a4 4 0 0 1 4-4Zm.45 3.65a1.15 1.15 0 0 0-1.15 1.15v2.7a1.15 1.15 0 0 0 1.15 1.15h2.3a1.15 1.15 0 0 0 1.15-1.15V8.3a1.15 1.15 0 0 0-1.15-1.15h-2.3Zm6.05.15a.9.9 0 0 0 0 1.8h2.4a.9.9 0 0 0 0-1.8H14Zm0 3a.9.9 0 0 0 0 1.8h2.4a.9.9 0 0 0 0-1.8H14Zm-6.25 4.25a.95.95 0 0 0 0 1.9h8.6a.95.95 0 0 0 0-1.9h-8.6Z"
+        />
       </svg>
     );
   }
   if (tab === "market") {
     return (
       <svg
-        width="18"
-        height="18"
+        width="100%"
+        height="100%"
         viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={strokeWidth}
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fill="currentColor"
         aria-hidden="true"
       >
-        <path d="M3 17l6-6 4 4 8-8" />
-        <path d="M16 7h5v5" />
+        <path d="M3.7 11.9a1.05 1.05 0 0 0 1.3 1.6l4.55-3.8 3.6 2.75a1.1 1.1 0 0 0 1.45-.1l3.85-3.85.9.85a.65.65 0 0 0 1.1-.4l.05-3.75a.7.7 0 0 0-.7-.7l-3.75.05a.65.65 0 0 0-.4 1.1l.9.9-2.85 2.85-3.5-2.65a1.15 1.15 0 0 0-1.45.05L3.7 11.9Z" />
+        <path d="M3.5 16.9c0-.5.22-.92.6-1.2l4.85-3.55a1.15 1.15 0 0 1 1.4.05l2.85 2.35a1.05 1.05 0 0 0 1.3-.05l4.95-3.95c.58-.46 1.05-.15 1.05.55v6.7A2.2 2.2 0 0 1 18.3 20H5.7a2.2 2.2 0 0 1-2.2-2.2v-.9Z" />
       </svg>
     );
   }
-  if (tab === "saved") {
+  if (tab === "ledger") {
     return (
       <svg
-        width="18"
-        height="18"
+        width="100%"
+        height="100%"
         viewBox="0 0 24 24"
-        fill={active ? "currentColor" : "none"}
-        fillOpacity={active ? 0.18 : 0}
-        stroke="currentColor"
-        strokeWidth={strokeWidth}
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fill="currentColor"
         aria-hidden="true"
       >
-        <path d="M6 4h12v17l-6-4-6 4z" />
+        <path fillRule="evenodd" d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm1 0.9v16.2h1.6V3.9H7Zm4 4a.9.9 0 0 1 .9-.9h5.2a.9.9 0 1 1 0 1.8h-5.2a.9.9 0 0 1-.9-.9Zm0 4a.9.9 0 0 1 .9-.9h3.4a.9.9 0 1 1 0 1.8h-3.4a.9.9 0 0 1-.9-.9Z" />
       </svg>
     );
   }
   return (
     <svg
-      width="18"
-      height="18"
+      width="100%"
+      height="100%"
       viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      fill="currentColor"
       aria-hidden="true"
     >
-      <circle cx="12" cy="8" r="4" />
-      <path d="M5 20a7 7 0 0 1 14 0" />
+      <circle cx="12" cy="7.6" r="4.1" />
+      <path d="M4.2 18.1c0-2.75 3.1-4.6 7.8-4.6s7.8 1.85 7.8 4.6v.3a2 2 0 0 1-2 2H6.2a2 2 0 0 1-2-2v-.3Z" />
     </svg>
   );
 }
 
 /**
- * Apple Fluid Interface 风格悬浮胶囊底栏（270×52）：
+ * 悬浮玻璃长胶囊底栏（336×60，图标在上、标签在下）：
+ * - 轻密度半透明磨砂玻璃外圈 + 细亮高光边，紧靠底部并适配安全区
  * - 真实可中断弹簧物理（rAF Spring），连续点击中途切换会继承当前速度丝滑转向
  * - 滑行速度驱动轻微液态拉伸形变（Liquid Stretch）
- * - 支持直接按住并左右滑动（Scrubbing）+ 边缘橡皮筋回弹
+ * - 支持直接按住并左右滑动（Scrubbing）+ 边缘橡皮筋回弹 + 键盘导航
  */
 export function BottomNav() {
   const pathname = usePathname();
+  if (pathname.startsWith("/news/") || pathname.startsWith("/me/")) {
+    return null;
+  }
+
+  return <BottomNavTabs pathname={pathname} />;
+}
+
+function BottomNavTabs({ pathname }: { pathname: string }) {
   const router = useRouter();
   const routeIdx = getRouteIndex(pathname);
+  const globalSearch = pathname === "/search";
 
   const [activeIdx, setActiveIdx] = useState(routeIdx);
   const [mounted, setMounted] = useState(false);
@@ -119,8 +113,9 @@ export function BottomNav() {
 
   const navRef = useRef<HTMLElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Spring physics state (in normalized slot units: 0, 1, 2)
+  // Spring physics state (in normalized slot units: 0..3)
   const springRef = useRef({
     pos: routeIdx,
     vel: 0,
@@ -141,7 +136,7 @@ export function BottomNav() {
   const applyPillTransform = useCallback((pos: number, vel: number, lifted: boolean) => {
     const pill = pillRef.current;
     if (!pill) return;
-    const tx = pos * SLOT_WIDTH;
+    const txPercent = pos * 100;
     const speed = Math.abs(vel);
     // Subtle Apple liquid stretch along travel direction + gentle lift while pressing/scrubbing
     const stretchX = Math.min(speed * 0.018, 0.13);
@@ -149,7 +144,7 @@ export function BottomNav() {
     const lift = lifted ? 1.045 : 1;
     const sx = (1 + stretchX) * lift;
     const sy = (1 - squashY) * lift;
-    pill.style.transform = `translate3d(${tx.toFixed(2)}px, 0, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+    pill.style.transform = `translate3d(${txPercent.toFixed(3)}%, 0, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
   }, []);
 
   const runSpringLoop = useCallback(() => {
@@ -201,24 +196,42 @@ export function BottomNav() {
   // Sync external route changes into spring target
   useEffect(() => {
     setActiveIdx(routeIdx);
-    springRef.current.target = routeIdx;
+    const s = springRef.current;
+    s.target = routeIdx;
+    if (!s.scrubbing && !s.lifted && Math.abs(s.pos - routeIdx) < 0.0008 && Math.abs(s.vel) < 0.002) {
+      s.pos = routeIdx;
+      s.vel = 0;
+      applyPillTransform(routeIdx, 0, false);
+      return;
+    }
     runSpringLoop();
-  }, [routeIdx, runSpringLoop]);
+  }, [routeIdx, applyPillTransform, runSpringLoop]);
 
-  // Initial mount placement & entrance + cleanup
+  // 预加载全部 4 个主 Tab 路由，弱网下也能显著缩短首次切换耗时
   useEffect(() => {
-    applyPillTransform(springRef.current.pos, 0, false);
+    for (const item of NAV_ITEMS) {
+      router.prefetch(item.href);
+    }
+  }, [router]);
+
+  // Place pill synchronously before first paint so returning from hidden routes never flashes at slot 0
+  useIsomorphicLayoutEffect(() => {
+    const s = springRef.current;
+    applyPillTransform(s.pos, 0, s.lifted);
+  }, [applyPillTransform]);
+
+  // Entrance & cleanup
+  useEffect(() => {
     const frame = requestAnimationFrame(() => setMounted(true));
     const s = springRef.current;
     return () => {
       cancelAnimationFrame(frame);
-      if (s.rafId) cancelAnimationFrame(s.rafId);
+      cancelAnimationFrame(s.rafId);
+      s.rafId = 0;
     };
-  }, [applyPillTransform]);
+  }, []);
 
-  if (pathname.startsWith("/news/") || pathname.startsWith("/me/")) {
-    return null;
-  }
+  const lastPointerNavRef = useRef(0);
 
   const navigateToIndex = (idx: number) => {
     const clamped = Math.max(0, Math.min(NAV_ITEMS.length - 1, idx));
@@ -227,8 +240,11 @@ export function BottomNav() {
     runSpringLoop();
 
     const targetHref = NAV_ITEMS[clamped].href;
-    if (pathname !== targetHref) {
-      router.push(targetHref);
+    if (pathname === "/" && targetHref === "/") {
+      window.dispatchEvent(new Event(NEWS_SCROLL_TOP_EVENT));
+    } else if (pathname !== targetHref) {
+      if (pathname === "/") window.dispatchEvent(new Event(NEWS_SAVE_POSITION_EVENT));
+      router.push(targetHref, { scroll: targetHref !== "/" || readNewsPosition() === null });
     }
   };
 
@@ -236,9 +252,12 @@ export function BottomNav() {
     const nav = navRef.current;
     if (!nav) return activeIdx;
     const rect = nav.getBoundingClientRect();
-    const innerX = clientX - rect.left - NAV_PADDING - SLOT_WIDTH / 2;
-    const raw = innerX / SLOT_WIDTH;
-    // Soft rubber-band resistance beyond [0, 2]
+    const innerLeft = rect.left + nav.clientLeft + NAV_PADDING;
+    const innerWidth = Math.max(1, nav.clientWidth - NAV_PADDING * 2);
+    const slotWidth = innerWidth / NAV_ITEMS.length;
+    const innerX = clientX - innerLeft - slotWidth / 2;
+    const raw = innerX / slotWidth;
+    // Soft rubber-band resistance beyond [0, 3]
     if (raw < 0) return raw * 0.22;
     if (raw > NAV_ITEMS.length - 1) return NAV_ITEMS.length - 1 + (raw - (NAV_ITEMS.length - 1)) * 0.22;
     return raw;
@@ -252,7 +271,11 @@ export function BottomNav() {
       moved: false,
       hoverIdx: activeIdx,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on browsers/inputs that reject pointer capture
+    }
     setIsPressed(true);
     springRef.current.lifted = true;
     runSpringLoop();
@@ -280,14 +303,16 @@ export function BottomNav() {
 
   const finishPointer = (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
     if (dragMetaRef.current.pointerId !== e.pointerId) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
     }
 
     const wasScrubbing = dragMetaRef.current.moved;
-    const finalIdx = wasScrubbing
-      ? Math.max(0, Math.min(NAV_ITEMS.length - 1, Math.round(clientXToSlot(e.clientX))))
-      : Math.max(0, Math.min(NAV_ITEMS.length - 1, Math.round(clientXToSlot(e.clientX))));
+    const finalIdx = Math.max(0, Math.min(NAV_ITEMS.length - 1, Math.round(clientXToSlot(e.clientX))));
 
     dragMetaRef.current.pointerId = -1;
     dragMetaRef.current.moved = false;
@@ -296,14 +321,40 @@ export function BottomNav() {
     springRef.current.scrubbing = false;
     springRef.current.lifted = false;
 
-    if (cancelled) {
+    if (cancelled && wasScrubbing) {
       setActiveIdx(routeIdx);
       springRef.current.target = routeIdx;
       runSpringLoop();
       return;
     }
 
+    lastPointerNavRef.current = Date.now();
     navigateToIndex(finalIdx);
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      navigateToIndex(idx);
+      return;
+    }
+
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIdx = (idx + 1) % NAV_ITEMS.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = NAV_ITEMS.length - 1;
+    }
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      tabRefs.current[nextIdx]?.focus();
+      navigateToIndex(nextIdx);
+    }
   };
 
   return (
@@ -311,67 +362,47 @@ export function BottomNav() {
       ref={navRef}
       role="tablist"
       aria-label="主导航"
+      data-mounted={mounted ? "true" : "false"}
+      data-scrubbing={isScrubbing ? "true" : "false"}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishPointer(e, false)}
       onPointerCancel={(e) => finishPointer(e, true)}
-      className="fixed left-1/2 z-30 grid grid-cols-4 p-1 rounded-full border backdrop-blur-2xl select-none touch-none"
-      style={{
-        width: `${NAV_WIDTH}px`,
-        height: "52px",
-        bottom: "calc(14px + var(--safe-b))",
-        backgroundColor: "var(--nav-bg)",
-        borderColor: "var(--nav-border)",
-        boxShadow: isScrubbing
-          ? "0 12px 34px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08)"
-          : "var(--nav-shadow)",
-        opacity: mounted ? 1 : 0,
-        transform: `translate3d(-50%, ${mounted ? "0px" : "14px"}, 0) scale(${
-          !mounted ? 0.96 : isScrubbing ? 1.025 : 1
-        })`,
-        transition:
-          "opacity 480ms var(--ease-apple), transform 460ms var(--ease-apple), box-shadow 360ms var(--ease-apple)",
-      }}
+      className={styles.nav}
     >
-      {/* Fluid Spring Soft-Blue Glass Capsule (borderless) */}
+      {/* Fluid Spring Soft Frosted Active Capsule */}
       <div
         ref={pillRef}
+        data-nav-pill="true"
+        hidden={globalSearch && !isScrubbing}
+        data-pressed={isPressed ? "true" : "false"}
         aria-hidden="true"
-        className="absolute top-1 left-1 h-11 rounded-full pointer-events-none"
-        style={{
-          width: `${SLOT_WIDTH}px`,
-          backgroundColor: "var(--brand-soft)",
-          boxShadow: isPressed ? "0 4px 14px rgba(23, 78, 166, 0.14)" : "none",
-          transition: "box-shadow 260ms var(--ease-apple), background-color 240ms var(--ease-apple)",
-          willChange: "transform",
-        }}
+        className={styles.pill}
       />
 
       {NAV_ITEMS.map((item, idx) => {
-        const isActive = idx === activeIdx;
+        const isActive = !globalSearch && idx === activeIdx;
         return (
           <button
             key={item.key}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={isActive}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                navigateToIndex(idx);
-              }
+            onClick={() => {
+              // 兜底点击事件：若某些移动端/触控板环境未触发 onPointerUp，仍保证 100% 切换成功
+              if (Date.now() - lastPointerNavRef.current < 320) return;
+              navigateToIndex(idx);
             }}
-            className="relative z-10 h-11 rounded-full flex items-center justify-center gap-1 text-[12px] cursor-pointer"
-            style={{
-              color: isActive ? "var(--brand)" : "var(--muted)",
-              fontWeight: isActive ? 600 : 500,
-              transform: isActive ? "scale(1.03)" : "scale(1)",
-              transition:
-                "color 260ms var(--ease-apple), transform 380ms var(--ease-apple-spring)",
-            }}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+            className={styles.tab}
           >
-            <NavIcon tab={item.key} active={isActive} />
-            <span>{item.label}</span>
+            <span className={styles.icon}>
+              <NavIcon tab={item.key} />
+            </span>
+            <span className={styles.label}>{item.label}</span>
           </button>
         );
       })}

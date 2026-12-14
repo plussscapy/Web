@@ -1,10 +1,14 @@
-/**
- * Cloudflare D1 HTTP API 轻量客户端（仅服务端运行）
- *
- * 设计考量：
- * - 不依赖 Cloudflare Workers 专属 Runtime，可在本地 Node.js、Netlify Functions 与未来阿里云无缝运行
- * - 统一收口所有 SQL 参数化查询，未来如需切换阿里云 RDS / PostgreSQL，只需替换本底层驱动
- */
+import type { D1Database } from "@cloudflare/workers-types";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+
+function getD1Binding(): D1Database | undefined {
+  try {
+    return (getCloudflareContext().env as { NEWS_DB?: D1Database }).NEWS_DB;
+  } catch {
+    // Next.js outside the Workers runtime uses the D1 REST configuration.
+    return undefined;
+  }
+}
 
 export type D1Param = string | number | boolean | null;
 
@@ -54,26 +58,36 @@ function getD1Config(): D1EnvConfig | null {
 }
 
 export function isD1Configured(): boolean {
-  return getD1Config() !== null;
+  return Boolean(getD1Binding() || getD1Config());
 }
 
 export function getD1PublicInfo(): {
   configured: boolean;
+  bindingPresent: boolean;
   databaseIdPresent: boolean;
   accountIdPresent: boolean;
   apiTokenPresent: boolean;
 } {
+  const bindingPresent = Boolean(getD1Binding());
   return {
-    configured: isD1Configured(),
+    configured: bindingPresent || getD1Config() !== null,
+    bindingPresent,
     accountIdPresent: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()),
     databaseIdPresent: Boolean(process.env.CLOUDFLARE_D1_DATABASE_ID?.trim()),
     apiTokenPresent: Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()),
   };
 }
 
-async function callD1Endpoint<T = Record<string, unknown>>(
+async function runD1Statements<T = Record<string, unknown>>(
   payload: D1Statement | { batch: D1Statement[] }
 ): Promise<D1QueryResult<T>[]> {
+  const db = getD1Binding();
+  if (db) {
+    const statements = "batch" in payload ? payload.batch : [payload];
+    const prepared = statements.map(({ sql, params }) => db.prepare(sql).bind(...(params ?? [])));
+    return db.batch<T>(prepared);
+  }
+
   const config = getD1Config();
   if (!config) {
     throw new Error(
@@ -113,7 +127,7 @@ export async function d1Query<T = Record<string, unknown>>(
   sql: string,
   params: D1Param[] = []
 ): Promise<T[]> {
-  const results = await callD1Endpoint<T>({ sql, params });
+  const results = await runD1Statements<T>({ sql, params });
   return results[0]?.results ?? [];
 }
 
@@ -124,7 +138,7 @@ export async function d1Execute(
   sql: string,
   params: D1Param[] = []
 ): Promise<{ changes: number; duration: number }> {
-  const results = await callD1Endpoint({ sql, params });
+  const results = await runD1Statements({ sql, params });
   const meta = results[0]?.meta;
   return {
     changes: meta?.changes ?? 0,
@@ -132,12 +146,10 @@ export async function d1Execute(
   };
 }
 
-/**
- * 批量执行多条参数化 SQL（D1 会在单次 HTTP 请求内按序执行）
- */
+/** 批量按序执行多条参数化 SQL。 */
 export async function d1Batch<T = Record<string, unknown>>(
   statements: D1Statement[]
 ): Promise<D1QueryResult<T>[]> {
   if (statements.length === 0) return [];
-  return callD1Endpoint<T>({ batch: statements });
+  return runD1Statements<T>({ batch: statements });
 }

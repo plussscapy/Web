@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -66,13 +67,14 @@ function getManualSteps(platform: PlatformKind): { title: string; steps: string[
     title: "桌面浏览器添加步骤",
     steps: [
       "点击浏览器地址栏右侧的「安装」图标（或右上角「⋮」菜单）",
-      "选择「安装股市资讯」或「投放、保存和分享 → 安装网页应用」",
+      `选择「安装${SITE_CONFIG.name}」或「投放、保存和分享 → 安装网页应用」`,
       "确认后将在桌面生成快捷方式，一键打开",
     ],
   };
 }
 
 export function AddToHomeScreenPrompt() {
+  const isStockBasics = usePathname() === "/me/stock-basics";
   const [rendered, setRendered] = useState(false);
   const [visible, setVisible] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -142,7 +144,7 @@ export function AddToHomeScreenPrompt() {
 
   // Show bottom-up modal automatically on first visit
   useEffect(() => {
-    if (isStandaloneMode()) return;
+    if (isStockBasics || isStandaloneMode()) return;
     try {
       if (localStorage.getItem(SITE_CONFIG.storageKeys.installPromptSeen)) {
         return;
@@ -159,11 +161,11 @@ export function AddToHomeScreenPrompt() {
     }, 450);
 
     return () => window.clearTimeout(openTimer);
-  }, []);
+  }, [isStockBasics]);
 
   // Lock body scroll & handle Escape while modal is open
   useEffect(() => {
-    if (!rendered) return;
+    if (!rendered || isStockBasics) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
@@ -174,7 +176,7 @@ export function AddToHomeScreenPrompt() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [rendered, closeSheet]);
+  }, [rendered, closeSheet, isStockBasics]);
 
   const handlePrimaryInstall = async () => {
     const promptEvent = deferredPromptRef.current;
@@ -202,6 +204,7 @@ export function AddToHomeScreenPrompt() {
     setShowGuide(true);
   };
 
+  if (isStockBasics) return null;
   const guide = getManualSteps(platform);
 
   return (
@@ -502,11 +505,7 @@ export function AddToHomeScreenPrompt() {
         <div
           role="status"
           aria-live="polite"
-          className="anim-toast-drop fixed left-1/2 top-[36px] z-[70] flex items-center gap-2 px-4 h-10 rounded-full border backdrop-blur-xl shadow-lg"
-          style={{
-            backgroundColor: "var(--surface)",
-            borderColor: "var(--border)",
-          }}
+          className="anim-toast-drop glass-toast fixed left-1/2 top-[36px] z-[70] flex items-center gap-2 px-4 h-10 rounded-full"
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"

@@ -1,5 +1,7 @@
 "use client";
 
+import { ArticleSourceBadge } from "@/components/ArticleSourceBadge";
+import { PublishedTime } from "@/components/PublishedTime";
 import React from "react";
 import type { Article } from "@/lib/types";
 import { useAppState } from "./AppProviders";
@@ -59,17 +61,7 @@ export function NewsCard({ article }: NewsCardProps) {
 
         <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px] leading-4 min-w-0">
           <span className="flex items-center gap-1 min-w-0">
-            {article.sourceTier === "primary" && (
-              <span
-                className="px-1 py-[1px] rounded-[4px] text-[10px] leading-[13px] font-semibold shrink-0"
-                style={{
-                  backgroundColor: "var(--brand-soft)",
-                  color: "var(--brand)",
-                }}
-              >
-                官方
-              </span>
-            )}
+            <ArticleSourceBadge article={article} />
             <span
               className="font-medium truncate min-w-0"
               style={{ color: "var(--text-2)" }}
@@ -86,7 +78,7 @@ export function NewsCard({ article }: NewsCardProps) {
                 style={{ backgroundColor: "var(--brand)" }}
               />
             )}
-            {article.publishedLabel}
+            <PublishedTime article={article} />
           </span>
         </div>
       </div>

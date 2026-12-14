@@ -1,6 +1,6 @@
 export const SITE_CONFIG = {
-  name: "股市资讯",
-  badge: "MARKETS",
+  name: "见势",
+  englishName: "TRENDLENS",
   version: "v1.0",
   defaultUserName: "读者",
   tagline: "汇集多源最新股市与财经动态，优先呈现交易所、监管与公司官方信息。",
@@ -10,7 +10,6 @@ export const SITE_CONFIG = {
     bookmarks: "stock-news:bookmarks",
     userName: "stock-news:username",
     userAvatar: "stock-news:avatar",
-    disabledSources: "stock-news:disabled-sources",
     marketColor: "stock-news:market-color",
     fontSize: "stock-news:font-size",
     autoSummary: "stock-news:auto-summary",

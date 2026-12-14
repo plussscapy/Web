@@ -502,20 +502,15 @@ export function queryArticles(params?: {
   channel?: Channel | string;
   q?: string;
   tier?: SourceTier;
-  disabledSourceIds?: string[];
 }): Article[] {
   const channel = params?.channel && params.channel !== "全部" ? params.channel : undefined;
   const q = params?.q?.trim().toLowerCase();
-  const disabledSet = params?.disabledSourceIds?.length
-    ? new Set(params.disabledSourceIds)
-    : undefined;
 
   return DEMO_ARTICLES.filter((article) => {
     if (channel && article.channel !== channel) return false;
     if (params?.tier && article.sourceTier !== params.tier) return false;
-    if (disabledSet && disabledSet.has(article.sourceId)) return false;
     if (!q) return true;
-    const haystack = `${article.title} ${article.subtitle ?? ""} ${article.excerpt} ${article.source} ${article.filingType ?? ""} ${article.channel}`.toLowerCase();
+    const haystack = `${article.title} ${article.subtitle ?? ""} ${article.excerpt} ${article.source} ${article.filingType ?? ""} ${article.channel} ${article.keyPoints.join(" ")} ${article.paragraphs.join(" ")}`.toLowerCase();
     return haystack.includes(q);
   });
 }

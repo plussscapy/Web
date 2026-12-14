@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-news",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "NEWS_DB",
+      "database_name": "ai-news-db",
+      "database_id": "30ba4c96-f84f-4e2b-90fa-bc6df33ef745"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

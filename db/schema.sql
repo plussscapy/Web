@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS articles (
   published_label TEXT NOT NULL,
   read_time TEXT NOT NULL,
   bookmark_count INTEGER NOT NULL DEFAULT 0,
+  source_priority INTEGER NOT NULL DEFAULT 0,
   is_lead INTEGER NOT NULL DEFAULT 0,
   is_secondary_focus INTEGER NOT NULL DEFAULT 0,
   excerpt TEXT NOT NULL,
@@ -50,7 +51,6 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   market_color TEXT NOT NULL DEFAULT 'cn',
   font_size TEXT NOT NULL DEFAULT 'normal',
   auto_summary INTEGER NOT NULL DEFAULT 1,
-  disabled_sources_json TEXT NOT NULL DEFAULT '[]',
   market_board_ids_json TEXT NOT NULL DEFAULT '[]',
   market_watchlist_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -74,3 +74,150 @@ CREATE TABLE IF NOT EXISTS user_reading_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_history_user_viewed ON user_reading_history(user_id, viewed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_history_recent_articles ON user_reading_history(viewed_at DESC, article_id);
+
+CREATE TABLE IF NOT EXISTS user_browser_pairing (
+  code_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  claim_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_browser_pairing_expiry ON user_browser_pairing(expires_at);
+
+CREATE TABLE IF NOT EXISTS stock_basics_activation_codes (
+  code_hash TEXT PRIMARY KEY NOT NULL,
+  issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+  session_hash TEXT,
+  user_id TEXT,
+  redeemed_at TEXT,
+  revoked_at TEXT,
+  CHECK ((session_hash IS NULL) = (redeemed_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_basics_active_session
+  ON stock_basics_activation_codes(session_hash)
+  WHERE session_hash IS NOT NULL AND revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS market_snapshots (
+  snapshot_key TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'cf-crawler',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ingest_runs (
+  id TEXT PRIMARY KEY,
+  job_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('ok', 'partial', 'error', 'skipped')),
+  fetched_count INTEGER NOT NULL DEFAULT 0,
+  written_count INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  started_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ingest_runs_job_source ON ingest_runs(job_type, source_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_identities (
+  user_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  identifier TEXT NOT NULL,
+  password_hash TEXT,
+  PRIMARY KEY (provider, identifier),
+  UNIQUE (user_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  session_hash TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+  key TEXT PRIMARY KEY NOT NULL,
+  hits INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_expiry ON auth_rate_limits(expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_password_resets (
+  id TEXT PRIMARY KEY NOT NULL,
+  email_key TEXT NOT NULL,
+  user_id TEXT,
+  code_hash TEXT,
+  created_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  consumed_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_resets_email ON auth_password_resets(email_key, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_resets_user ON auth_password_resets(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_resets_created ON auth_password_resets(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_stock_basics_active_user
+  ON stock_basics_activation_codes(user_id)
+  WHERE user_id IS NOT NULL AND revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_user_bookmarks_article ON user_bookmarks(article_id);
+
+-- An in-flight request may have resolved the session before the account was deleted.
+CREATE TRIGGER IF NOT EXISTS user_profiles_require_account
+BEFORE INSERT ON user_profiles
+WHEN NEW.user_id GLOB 'a_*'
+ AND NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'Account is inactive');
+END;
+
+CREATE TRIGGER IF NOT EXISTS user_bookmarks_require_account
+BEFORE INSERT ON user_bookmarks
+WHEN NEW.user_id GLOB 'a_*'
+ AND NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'Account is inactive');
+END;
+
+CREATE TRIGGER IF NOT EXISTS user_reading_history_require_account
+BEFORE INSERT ON user_reading_history
+WHEN NEW.user_id GLOB 'a_*'
+ AND NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'Account is inactive');
+END;
+
+CREATE TABLE IF NOT EXISTS stock_basics_read_lessons (
+  user_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  PRIMARY KEY (user_id, slug)
+);
+
+CREATE TRIGGER IF NOT EXISTS stock_basics_delete_read_lessons
+AFTER DELETE ON user_identities
+WHEN OLD.provider = 'email'
+BEGIN
+  DELETE FROM stock_basics_read_lessons WHERE user_id = OLD.user_id;
+END;
+
+-- Match the default feed ordering, including timestamps with timezone offsets.
+CREATE INDEX IF NOT EXISTS idx_articles_feed_order
+ON articles(is_lead DESC, is_secondary_focus DESC, julianday(published_at) DESC, id DESC);
+
+-- Cover all write paths, including clear, restore, guest import and account deletion.
+CREATE TRIGGER IF NOT EXISTS bookmark_count_insert AFTER INSERT ON user_bookmarks
+BEGIN
+  UPDATE articles SET bookmark_count = (SELECT COUNT(*) FROM user_bookmarks WHERE article_id = NEW.article_id)
+  WHERE id = NEW.article_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS bookmark_count_delete AFTER DELETE ON user_bookmarks
+BEGIN
+  UPDATE articles SET bookmark_count = (SELECT COUNT(*) FROM user_bookmarks WHERE article_id = OLD.article_id)
+  WHERE id = OLD.article_id;
+END;

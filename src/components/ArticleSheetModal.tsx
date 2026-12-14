@@ -1,9 +1,16 @@
 "use client";
 
+import { ArticleSourceBadge } from "@/components/ArticleSourceBadge";
+import { PublishedTime } from "@/components/PublishedTime";
 import React, { useEffect, useRef, useState } from "react";
+import type { Article } from "@/lib/types";
 import { useAppState } from "./AppProviders";
 import { EditorialCover } from "./EditorialCover";
 import { KeyPointsSummaryCard } from "./KeyPointsSummaryCard";
+import { ArticleBodySkeleton } from "./PageSkeletons";
+
+// 内存缓存已拉取过的完整正文，二次打开同一篇文章秒开
+const fullArticleCache = new Map<string, Article>();
 
 export function ArticleSheetModal() {
   const {
@@ -11,6 +18,7 @@ export function ArticleSheetModal() {
     openArticle,
     closeArticle,
     isBookmarked,
+    bookmarkCounts,
     toggleBookmark,
     getArticleById,
     getRelatedArticles,
@@ -23,9 +31,74 @@ export function ArticleSheetModal() {
   const [dragging, setDragging] = useState(false);
   const [sheetScrolled, setSheetScrolled] = useState(false);
   const [bookmarkPop, setBookmarkPop] = useState(0);
+  const [loadedDetail, setLoadedDetail] = useState<Article | null>(null);
+  const [loadingBody, setLoadingBody] = useState(false);
+  const [failedId, setFailedId] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragStartYRef = useRef<number | null>(null);
   const dragStartTimeRef = useRef<number>(0);
+
+  const listArticle = renderedId ? getArticleById(renderedId) : undefined;
+
+  useEffect(() => {
+    if (!renderedId) {
+      setLoadedDetail(null);
+      setLoadingBody(false);
+      setFailedId(null);
+      return;
+    }
+
+    const cached = fullArticleCache.get(renderedId);
+    if (cached) {
+      setLoadedDetail(cached);
+      setLoadingBody(false);
+      setFailedId(null);
+      return;
+    }
+
+    if (listArticle && listArticle.paragraphs.length > 0) {
+      setLoadedDetail(listArticle);
+      setLoadingBody(false);
+      setFailedId(null);
+      return;
+    }
+
+    // 列表页仅下发轻量摘要，打开弹窗时按需拉取完整正文（弱网下展示扫光骨架屏）
+    let cancelled = false;
+    const controller = new AbortController();
+    setLoadedDetail(null);
+    setLoadingBody(true);
+    setFailedId(null);
+
+    void fetch(`/api/articles/${encodeURIComponent(renderedId)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { article?: Article } | null) => {
+        if (cancelled) return;
+        if (data?.article) {
+          if (fullArticleCache.size >= 40) fullArticleCache.delete(fullArticleCache.keys().next().value!);
+          fullArticleCache.set(renderedId, data.article);
+          setLoadedDetail(data.article);
+          setFailedId(null);
+        } else {
+          setFailedId(renderedId);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailedId(renderedId);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBody(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [renderedId, listArticle, retryNonce]);
 
   useEffect(() => {
     if (activeArticleId) {
@@ -67,12 +140,24 @@ export function ArticleSheetModal() {
 
   if (!renderedId) return null;
 
-  const article = getArticleById(renderedId);
-  if (!article) return null;
+  const article = (loadedDetail?.id === renderedId ? loadedDetail : null) ?? listArticle;
+  const loadFailed = failedId === renderedId;
+  const isInitialLoading = !article && (loadingBody || !loadFailed);
 
-  const saved = isBookmarked(article.id);
-  const displayBookmarkCount = article.bookmarkCount;
-  const related = getRelatedArticles(article, 4);
+  const displayParagraphs = article
+    ? article.paragraphs.length > 0
+      ? article.paragraphs
+      : loadingBody
+        ? []
+        : [article.excerpt]
+    : [];
+
+  const saved = article ? isBookmarked(article.id) : false;
+  const displayBookmarkCount = Math.max(
+    saved ? 1 : 0,
+    bookmarkCounts.get(renderedId) ?? listArticle?.bookmarkCount ?? article?.bookmarkCount ?? 0
+  );
+  const related = article ? getRelatedArticles(article, 4) : [];
 
   const handleTouchStart = (e: React.TouchEvent) => {
     const scrollEl = scrollRef.current;
@@ -111,7 +196,7 @@ export function ArticleSheetModal() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={article.title}
+      aria-label={article?.title ?? "文章详情"}
       className="fixed inset-0 z-50 flex items-end justify-center"
     >
       {/* Dimmed frosted backdrop: tap anywhere outside to dismiss */}
@@ -183,7 +268,63 @@ export function ArticleSheetModal() {
           onScroll={(e) => setSheetScrolled(e.currentTarget.scrollTop > 8)}
           className="flex-1 overflow-y-auto overscroll-contain px-4 md:px-7 pt-2 pb-[calc(40px+var(--safe-b))]"
         >
-          <div className="flex flex-wrap items-center gap-2 mb-2.5">
+          {!article ? (
+            isInitialLoading ? (
+              <div aria-busy="true" aria-label="正在加载文章详情" className="space-y-3 pt-1">
+                <div className="flex items-center gap-2">
+                  <div className="skeleton-shimmer h-5 w-14 rounded-md" />
+                  <div className="skeleton-shimmer h-4 w-16 rounded-md" />
+                </div>
+                <div className="space-y-2">
+                  <div className="skeleton-shimmer h-6 w-full rounded-md" />
+                  <div className="skeleton-shimmer h-6 w-[76%] rounded-md" />
+                </div>
+                <div
+                  className="flex items-center justify-between pb-3 border-b"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  <div className="skeleton-shimmer h-4 w-28 rounded" />
+                  <div className="skeleton-shimmer h-4 w-20 rounded" />
+                </div>
+                <ArticleBodySkeleton />
+              </div>
+            ) : (
+              <div role="alert" className="py-16 text-center space-y-3">
+                <p className="m-0 text-[15px] font-semibold" style={{ color: "var(--text)" }}>
+                  暂时无法加载这篇资讯详情
+                </p>
+                <p className="m-0 text-[12.5px]" style={{ color: "var(--muted)" }}>
+                  请检查网络后重试，或关闭返回上一视图。
+                </p>
+                <div className="pt-2 flex items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold cursor-pointer transition-transform active:scale-95"
+                    style={{
+                      backgroundColor: "var(--brand-soft)",
+                      color: "var(--brand)",
+                    }}
+                  >
+                    重试
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeArticle}
+                    className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold cursor-pointer transition-transform active:scale-95"
+                    style={{
+                      backgroundColor: "var(--subtle)",
+                      color: "var(--text-2)",
+                    }}
+                  >
+                    关闭
+                  </button>
+                </div>
+              </div>
+            )
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2 mb-2.5">
             <span
               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] text-[11px] font-semibold"
               style={{
@@ -210,17 +351,7 @@ export function ArticleSheetModal() {
                 {article.sentiment === "bullish" ? "利好" : "利空"}
               </span>
             )}
-            {article.sourceTier === "primary" && (
-              <span
-                className="inline-flex items-center px-2 py-0.5 rounded-[5px] text-[11px] font-semibold"
-                style={{
-                  backgroundColor: "var(--brand-soft)",
-                  color: "var(--brand)",
-                }}
-              >
-                官方披露{article.filingType ? ` · ${article.filingType}` : ""}
-              </span>
-            )}
+            <ArticleSourceBadge article={article} variant="detail" />
             <span className="text-[12px]" style={{ color: "var(--muted)" }}>
               {article.readTime}
             </span>
@@ -241,7 +372,7 @@ export function ArticleSheetModal() {
               来源：{article.source}
             </span>
             <span className="tabular-nums" style={{ color: "var(--muted)" }}>
-              {article.publishedLabel}
+              <PublishedTime article={article} full />
             </span>
           </div>
 
@@ -258,21 +389,25 @@ export function ArticleSheetModal() {
             <KeyPointsSummaryCard articleId={article.id} keyPoints={article.keyPoints} />
           )}
 
-          <div className="space-y-4 mt-4">
-            {article.paragraphs.map((paragraph, index) => (
-              <p
-                key={index}
-                className={`m-0 ${
-                  fontSize === "large"
-                    ? "text-[17.5px] leading-[30px]"
-                    : "text-[15.5px] leading-[27px]"
-                }`}
-                style={{ color: "var(--text-2)" }}
-              >
-                {paragraph}
-              </p>
-            ))}
-          </div>
+          {loadingBody && displayParagraphs.length === 0 ? (
+            <ArticleBodySkeleton />
+          ) : (
+            <div className="space-y-4 mt-4">
+              {displayParagraphs.map((paragraph, index) => (
+                <p
+                  key={index}
+                  className={`m-0 ${
+                    fontSize === "large"
+                      ? "text-[17.5px] leading-[30px]"
+                      : "text-[15.5px] leading-[27px]"
+                  }`}
+                  style={{ color: "var(--text-2)" }}
+                >
+                  {paragraph}
+                </p>
+              ))}
+            </div>
+          )}
 
           {/* Original Source Verification & Direct Outbound Link */}
           <div
@@ -288,19 +423,10 @@ export function ArticleSheetModal() {
                 <span className="text-[13px] font-semibold truncate" style={{ color: "var(--text)" }}>
                   {article.source}
                 </span>
-                <span
-                  className="text-[10.5px] font-semibold px-1.5 py-[1px] rounded shrink-0"
-                  style={{
-                    backgroundColor:
-                      article.sourceTier === "primary" ? "var(--brand-soft)" : "var(--subtle)",
-                    color: article.sourceTier === "primary" ? "var(--brand)" : "var(--muted)",
-                  }}
-                >
-                  {article.sourceTier === "primary" ? "官方信源" : "权威媒体"}
-                </span>
+                <ArticleSourceBadge article={article} variant="source" />
               </div>
               <p className="m-0 mt-0.5 text-[11.5px] truncate" style={{ color: "var(--muted)" }}>
-                要点由规则引擎结构化提炼 · 点击直达官方出处核验原文
+                {article.publicationType === "personal" ? "查看发布者的原文" : "要点由规则引擎结构化提炼 · 点击核验原文"}
               </p>
             </div>
             <a
@@ -398,18 +524,23 @@ export function ArticleSheetModal() {
                   >
                     {item.title}
                   </div>
-                  <div className="flex items-center justify-between text-[11.5px]">
-                    <span className="truncate" style={{ color: "var(--text-2)" }}>
-                      {item.source}
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] min-w-0">
+                    <span className="flex items-center gap-1 min-w-0">
+                      <ArticleSourceBadge article={item} />
+                      <span className="truncate" style={{ color: "var(--text-2)" }}>
+                        {item.source}
+                      </span>
                     </span>
                     <span className="shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>
-                      {item.publishedLabel}
+                      <PublishedTime article={item} />
                     </span>
                   </div>
                 </button>
               ))}
             </div>
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

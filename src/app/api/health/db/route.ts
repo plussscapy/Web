@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { d1Batch, getD1PublicInfo } from "@/lib/db/d1-client";
+import { d1Batch, d1Query, getD1PublicInfo } from "@/lib/db/d1-client";
 
 export const dynamic = "force-dynamic";
 
@@ -16,24 +16,49 @@ export async function GET() {
   }
 
   try {
-    const results = await d1Batch<{ count: number }>([
-      { sql: "SELECT COUNT(*) AS count FROM sources" },
-      { sql: "SELECT COUNT(*) AS count FROM articles" },
-      { sql: "SELECT COUNT(*) AS count FROM user_profiles" },
-      { sql: "SELECT COUNT(*) AS count FROM user_bookmarks" },
-      { sql: "SELECT COUNT(*) AS count FROM user_reading_history" },
+    const [counts, snapshots, recentRuns] = await Promise.all([
+      d1Batch<{ count: number }>([
+        { sql: "SELECT COUNT(*) AS count FROM sources" },
+        { sql: "SELECT COUNT(*) AS count FROM articles" },
+        { sql: "SELECT COUNT(*) AS count FROM user_profiles" },
+        { sql: "SELECT COUNT(*) AS count FROM user_bookmarks" },
+        { sql: "SELECT COUNT(*) AS count FROM user_reading_history" },
+        { sql: "SELECT COUNT(*) AS count FROM market_snapshots" },
+      ]),
+      d1Query<{ snapshot_key: string; source: string; updated_at: string }>(
+        "SELECT snapshot_key, source, updated_at FROM market_snapshots ORDER BY snapshot_key ASC"
+      ).catch(() => []),
+      d1Query<{
+        job_type: string;
+        source_id: string;
+        status: string;
+        fetched_count: number;
+        written_count: number;
+        duration_ms: number;
+        error_message: string | null;
+        started_at: string;
+      }>(
+        `SELECT job_type, source_id, status, fetched_count, written_count, duration_ms, error_message, started_at
+         FROM ingest_runs
+         ORDER BY started_at DESC
+         LIMIT 10`
+      ).catch(() => []),
     ]);
 
     return NextResponse.json({
       ok: true,
       mode: "cloudflare-d1",
+      connection: info.bindingPresent ? "binding" : "rest",
       tables: {
-        sources: results[0]?.results?.[0]?.count ?? 0,
-        articles: results[1]?.results?.[0]?.count ?? 0,
-        user_profiles: results[2]?.results?.[0]?.count ?? 0,
-        user_bookmarks: results[3]?.results?.[0]?.count ?? 0,
-        user_reading_history: results[4]?.results?.[0]?.count ?? 0,
+        sources: counts[0]?.results?.[0]?.count ?? 0,
+        articles: counts[1]?.results?.[0]?.count ?? 0,
+        user_profiles: counts[2]?.results?.[0]?.count ?? 0,
+        user_bookmarks: counts[3]?.results?.[0]?.count ?? 0,
+        user_reading_history: counts[4]?.results?.[0]?.count ?? 0,
+        market_snapshots: counts[5]?.results?.[0]?.count ?? 0,
       },
+      marketSnapshots: snapshots,
+      recentIngestRuns: recentRuns,
       checkedAt: new Date().toISOString(),
     });
   } catch (error) {

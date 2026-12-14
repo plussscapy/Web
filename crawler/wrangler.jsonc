@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-news-crawler",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-01",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ai-news-db",
+      "database_id": "30ba4c96-f84f-4e2b-90fa-bc6df33ef745"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/5 * * * *",
+      "* * * * *",
+      "4-59/15 * * * *",
+      "0 19 * * *"
+    ]
+  }
+}

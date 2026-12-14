@@ -3,7 +3,7 @@ import { SITE_CONFIG } from "@/lib/site-config";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${SITE_CONFIG.name} · 全球市场与财经动态`,
+    name: `${SITE_CONFIG.name} ${SITE_CONFIG.englishName}`,
     short_name: SITE_CONFIG.name,
     description: SITE_CONFIG.tagline,
     start_url: "/",

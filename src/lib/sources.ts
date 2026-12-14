@@ -1,3 +1,4 @@
+import { FEED_SOURCES } from "../../crawler/src/feed-sources";
 import type { NewsSource } from "./types";
 
 /**
@@ -135,11 +136,13 @@ export const NEWS_SOURCES: NewsSource[] = [
     homepageUrl: "https://research.cicc.com",
     description: "卖方宏观策略、行业周期复盘与盈利预测要点。",
   },
+  ...FEED_SOURCES.map(({ id, name, tier, publicationType, market, ingestType, homepageUrl, description }) => ({
+    id, name, tier, publicationType, market, ingestType, homepageUrl, description,
+  })),
 ];
 
-export const PRIMARY_SOURCE_IDS = NEWS_SOURCES.filter((s) => s.tier === "primary").map((s) => s.id);
-export const MEDIA_SOURCE_IDS = NEWS_SOURCES.filter((s) => s.tier === "media").map((s) => s.id);
+const sourceById = new Map(NEWS_SOURCES.map(source => [source.id, source]));
 
 export function getSourceById(id: string): NewsSource | undefined {
-  return NEWS_SOURCES.find((source) => source.id === id);
+  return sourceById.get(id);
 }

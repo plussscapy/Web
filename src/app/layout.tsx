@@ -8,7 +8,7 @@ import { SITE_CONFIG } from "@/lib/site-config";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: `${SITE_CONFIG.name} · 全球市场与财经动态`,
+  title: `${SITE_CONFIG.name} ${SITE_CONFIG.englishName} · 全球市场与财经动态`,
   description: SITE_CONFIG.tagline,
   appleWebApp: {
     capable: true,
@@ -30,7 +30,7 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f6f8fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0f17" },
+    { media: "(prefers-color-scheme: dark)", color: "#1E1E1E" },
   ],
 };
 

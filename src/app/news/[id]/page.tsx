@@ -1,3 +1,5 @@
+import { ArticleSourceBadge } from "@/components/ArticleSourceBadge";
+import { PublishedTime } from "@/components/PublishedTime";
 import React from "react";
 import { notFound } from "next/navigation";
 import { DetailClientBar } from "@/components/DetailClientBar";
@@ -41,17 +43,7 @@ export default async function NewsDetailPage({
             />
             {article.channel}
           </span>
-          {article.sourceTier === "primary" && (
-            <span
-              className="inline-flex items-center px-2 py-0.5 rounded-[5px] text-[11px] font-semibold"
-              style={{
-                backgroundColor: "var(--brand-soft)",
-                color: "var(--brand)",
-              }}
-            >
-              官方披露{article.filingType ? ` · ${article.filingType}` : ""}
-            </span>
-          )}
+          <ArticleSourceBadge article={article} variant="detail" />
           <span className="text-[12px]" style={{ color: "var(--muted)" }}>
             {article.readTime}
           </span>
@@ -72,7 +64,7 @@ export default async function NewsDetailPage({
             来源：{article.source}
           </span>
           <span className="tabular-nums" style={{ color: "var(--muted)" }}>
-            {article.publishedLabel}
+            <PublishedTime article={article} full />
           </span>
         </div>
 
@@ -101,11 +93,12 @@ export default async function NewsDetailPage({
           style={{ backgroundColor: "var(--bg)", borderColor: "var(--border)" }}
         >
           <div className="min-w-0">
-            <div className="text-[13px] font-semibold truncate" style={{ color: "var(--text)" }}>
-              {article.source} · {article.sourceTier === "primary" ? "官方信源" : "权威媒体"}
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: "var(--text)" }}>
+              <span className="truncate">{article.source}</span>
+              <ArticleSourceBadge article={article} variant="source" />
             </div>
             <div className="text-[11.5px] mt-0.5 truncate" style={{ color: "var(--muted)" }}>
-              要点由规则引擎提炼 · 点击直达官方出处核验原文
+              {article.publicationType === "personal" ? "查看发布者的原文" : "要点由规则引擎提炼 · 点击核验原文"}
             </div>
           </div>
           <a

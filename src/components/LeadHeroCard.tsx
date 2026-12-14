@@ -1,6 +1,9 @@
 "use client";
 
+import { ArticleSourceBadge } from "@/components/ArticleSourceBadge";
+import { PublishedTime } from "@/components/PublishedTime";
 import React from "react";
+import { getFocusCover } from "@/lib/news-covers";
 import type { Article } from "@/lib/types";
 import { useAppState } from "./AppProviders";
 import { EditorialCover } from "./EditorialCover";
@@ -26,7 +29,7 @@ export function LeadHeroCard({ article }: LeadHeroCardProps) {
     >
       <div className="grid grid-cols-1 lg:grid-cols-12">
         <div className="lg:col-span-7">
-          {article.cover && <EditorialCover cover={article.cover} variant="hero" />}
+          <EditorialCover cover={getFocusCover(article)} variant="hero" />
         </div>
         <div className="lg:col-span-5 p-3 lg:p-5 flex flex-col justify-between gap-2.5">
           <div className="space-y-2">
@@ -77,23 +80,13 @@ export function LeadHeroCard({ article }: LeadHeroCardProps) {
 
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px] leading-4 min-w-0">
             <span className="flex items-center gap-1.5 min-w-0">
-              {article.sourceTier === "primary" && (
-                <span
-                  className="px-1.5 py-[1px] rounded-[4px] text-[10.5px] leading-[14px] font-semibold shrink-0"
-                  style={{
-                    backgroundColor: "var(--brand-soft)",
-                    color: "var(--brand)",
-                  }}
-                >
-                  官方
-                </span>
-              )}
+              <ArticleSourceBadge article={article} />
               <span className="font-medium truncate" style={{ color: "var(--text-2)" }}>
                 {article.source}
               </span>
             </span>
             <span className="shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>
-              {article.publishedLabel}
+              <PublishedTime article={article} />
             </span>
           </div>
         </div>
