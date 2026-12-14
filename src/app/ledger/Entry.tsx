@@ -181,7 +181,7 @@ export function Entry({
       }}
     >
       <div className={s.sheetHandle} aria-hidden="true" />
-      <div className={s.line}>
+      <div className={s.dialogHeader}>
         <h2 id="entry-title">{current ? "编辑持仓" : editor.screenshot ? "截图导入" : "添加持仓"}</h2>
         <button type="button" className={s.closeButton} aria-label="关闭" onClick={requestClose}>
           <svg
@@ -199,9 +199,9 @@ export function Entry({
         </button>
       </div>
       {editor.screenshot && (
-        <>
-          <p className={s.muted}>每次核对一只标的。仅在本机识别，不上传截图。首次使用需下载识别模型。</p>
-          <label className={s.secondary} style={{ display: "flex", position: "relative" }}>
+        <div className={s.screenshotSection}>
+          <p className={s.dialogIntro}>每次核对一只标的。仅在本机识别，不上传截图。首次使用需下载识别模型。</p>
+          <label className={`${s.secondary} ${s.uploadButton}`}>
             {busy ? "正在本机识别…" : "选择持仓截图"}
             <input
               type="file"
@@ -216,7 +216,7 @@ export function Entry({
             />
           </label>
           {recognized && (
-            <div className="anim-fade-soft">
+            <div className={`${s.recognizedBox} anim-fade-soft`}>
               <pre>{recognized}</pre>
               {suggestion && (
                 <button
@@ -234,14 +234,17 @@ export function Entry({
               <p className={s.muted}>请逐项核对名称、份额和单位成本，确认后再保存。</p>
             </div>
           )}
-        </>
+        </div>
       )}
       {!target ? (
-        <>
-          <div className={s.line}>
-            <label htmlFor="instrument">{manualMode ? "市场前缀及代码" : "股票、ETF 或基金"}</label>
+        <div className={s.fieldGroup}>
+          <div className={s.fieldHeader}>
+            <label htmlFor="instrument" className={s.fieldLabel}>
+              {manualMode ? "市场前缀及代码" : "股票、ETF 或基金"}
+            </label>
             <button
-              className={s.link}
+              type="button"
+              className={s.inlineLink}
               onClick={() => {
                 setQuery("");
                 setManualMode(!manualMode);
@@ -257,13 +260,18 @@ export function Entry({
             maxLength={80}
             placeholder={manualMode ? "例如 sh510300" : "输入名称或代码"}
           />
-          <small role="status">{info}</small>
+          {info && (
+            <small role="status" className={s.statusHint}>
+              {info}
+            </small>
+          )}
           {manualMode && (
-            <div>
+            <div className={s.manualHint}>
               <small>示例： sh510300、sz000001、bj920001、hk00700、usAAPL 或 fund110022。</small>
               {validSymbol.test(manual) && (
                 <button
-                  className={s.link}
+                  type="button"
+                  className={s.inlineLink}
                   onClick={() => {
                     const existing = holdings.find((h) => h.symbol === manual);
                     setTarget(existing ?? { symbol: manual, name: manual });
@@ -306,9 +314,9 @@ export function Entry({
               ))}
             </div>
           )}
-        </>
+        </div>
       ) : (
-        <div className={s.line}>
+        <div className={s.selectedCard}>
           <div>
             <strong>{target.name}</strong>
             <br />
@@ -317,7 +325,8 @@ export function Entry({
             </small>
           </div>
           <button
-            className={s.link}
+            type="button"
+            className={s.inlineLink}
             onClick={() => {
               setTarget(undefined);
               setUnits("");
@@ -330,6 +339,7 @@ export function Entry({
         </div>
       )}
       <form
+        className={s.entryForm}
         onSubmit={(e) => {
           e.preventDefault();
           if (!target) return;
@@ -343,32 +353,40 @@ export function Entry({
           else setError("本机存储不可用，未能保存。");
         }}
       >
-        <label htmlFor="units">持有份额 / 股数</label>
-        <input
-          id="units"
-          type="number"
-          required
-          step="any"
-          min="0"
-          inputMode="decimal"
-          placeholder="例如 1000"
-          value={units}
-          onChange={(e) => setUnits(e.target.value)}
-        />
-        <label htmlFor="cost">单位成本{target ? " · " + currencyFor(target.symbol) : ""}</label>
-        <input
-          id="cost"
-          type="number"
-          required
-          step="any"
-          min="0"
-          inputMode="decimal"
-          placeholder="每份或每股成本"
-          value={cost}
-          onChange={(e) => setCost(e.target.value)}
-        />
+        <div className={s.fieldGroup}>
+          <label htmlFor="units" className={s.fieldLabel}>
+            持有份额 / 股数
+          </label>
+          <input
+            id="units"
+            type="number"
+            required
+            step="any"
+            min="0"
+            inputMode="decimal"
+            placeholder="例如 1000"
+            value={units}
+            onChange={(e) => setUnits(e.target.value)}
+          />
+        </div>
+        <div className={s.fieldGroup}>
+          <label htmlFor="cost" className={s.fieldLabel}>
+            单位成本{target ? " · " + currencyFor(target.symbol) : ""}
+          </label>
+          <input
+            id="cost"
+            type="number"
+            required
+            step="any"
+            min="0"
+            inputMode="decimal"
+            placeholder="每份或每股成本"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+          />
+        </div>
         {error && (
-          <div role="alert" className={`${s.alert} anim-fade-soft mt-3`}>
+          <div role="alert" className={`${s.alert} anim-fade-soft mt-1`}>
             <svg
               width="16"
               height="16"
@@ -407,7 +425,8 @@ export function Entry({
       </form>
       {current && (
         <button
-          className={s.link}
+          type="button"
+          className={`${s.link} ${s.deleteButton}`}
           style={{ color: "var(--danger)" }}
           onClick={() => {
             if (!remove) {

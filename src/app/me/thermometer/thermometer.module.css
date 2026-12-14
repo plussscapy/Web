@@ -1,0 +1,109 @@
+.page {
+  min-height: 100vh;
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.main {
+  max-width: 760px;
+  padding-top: 10px;
+  padding-bottom: calc(36px + var(--safe-b));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.heroBanner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.taglinePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background-color: var(--masthead-glass-bg-fallback);
+  border: 1px solid var(--masthead-glass-border);
+  box-shadow: var(--masthead-glass-shadow);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .taglinePill {
+    background-color: var(--masthead-glass-bg);
+    -webkit-backdrop-filter: blur(12px) saturate(1.25);
+    backdrop-filter: blur(12px) saturate(1.25);
+  }
+}
+
+.glassCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  padding: 18px 16px;
+}
+
+:global(html[data-theme="dark"]) .glassCard {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (min-width: 640px) {
+  .glassCard {
+    padding: 22px 22px;
+  }
+}
+
+.signalButton {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 200ms var(--ease-apple),
+    border-color 200ms var(--ease-apple),
+    transform 160ms var(--ease-press);
+}
+
+.signalButton:active {
+  transform: scale(0.985);
+}
+
+.metricTile {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 12px 14px;
+}
+
+.zoneRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition:
+    background-color 200ms var(--ease-apple),
+    border-color 200ms var(--ease-apple);
+}

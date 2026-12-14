@@ -6,7 +6,6 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppState } from "@/components/AppProviders";
 import { consumeMeFlashToast } from "@/components/auth/types";
-import { DividendThermometerSheet } from "@/components/DividendThermometerSheet";
 import { GlassToast } from "@/components/GlassToast";
 import { HistorySheet } from "@/components/HistorySheet";
 import { Masthead } from "@/components/Masthead";
@@ -115,7 +114,6 @@ export default function MePage() {
     hydrated,
   } = useAppState();
 
-  const [thermometerOpen, setThermometerOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   useEffect(() => {
     if (new URLSearchParams(location.search).get("sheet") === "saved") {
@@ -365,10 +363,9 @@ export default function MePage() {
               boxShadow: "var(--shadow-card)",
             }}
           >
-            <button
-              type="button"
-              onClick={() => setThermometerOpen(true)}
-              className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors active:opacity-75"
+            <Link
+              href="/me/thermometer"
+              className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
               style={{ borderColor: "var(--border)" }}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -398,14 +395,14 @@ export default function MePage() {
                     红利温度计
                   </div>
                   <div className="text-[12px] mt-0.5 truncate" style={{ color: "var(--muted)" }}>
-                    查看红利低波指数行情
+                    查看估值指针仪表盘与红利低波指数走势
                   </div>
                 </div>
               </div>
               <span className="flex items-center gap-2 shrink-0">
                 <ChevronRight />
               </span>
-            </button>
+            </Link>
 
             <Link
               href="/market"
@@ -675,10 +672,6 @@ export default function MePage() {
       </main>
 
       {/* Bottom Sheets */}
-      <DividendThermometerSheet
-        open={thermometerOpen}
-        onClose={() => setThermometerOpen(false)}
-      />
       <HistorySheet saved open={savedOpen} onClose={() => setSavedOpen(false)} />
       <HistorySheet
         open={historySheetOpen}

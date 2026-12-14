@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import valuations from "@/lib/index-valuations.json";
 
 type Reading = { name: string; unit: string; value: number; asOf: string; source: string };
@@ -213,8 +214,29 @@ export function MacroOverview() {
           inert={!valuationOpen ? true : undefined}
         >
           <div className="collapsible-inner">
-            <div className="pt-2.5">
+            <div className="pt-2.5 space-y-2.5">
               <ValuationRows />
+              <div className="flex justify-end">
+                <Link
+                  href="/me/thermometer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] transition-opacity hover:opacity-80"
+                >
+                  <span>打开红利温度计仪表盘</span>
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </Link>
+              </div>
             </div>
           </div>
         </div>
