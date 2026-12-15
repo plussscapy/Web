@@ -4,13 +4,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WaterfallGrid } from "@/components/WaterfallGrid";
 import type { Article } from "@/lib/types";
-import type { Instrument } from "@/lib/instruments";
+import { instrumentPath, type Instrument } from "@/lib/instruments";
 
 const tabs = ["全部", "新闻", "基金", "ETF", "股票", "指数", "板块", "课程"] as const;
 type Tab = (typeof tabs)[number];
 
-function destination(i: Instrument) {
-  if (i.symbol) return "/ledger?" + new URLSearchParams({ symbol: i.symbol, name: i.name });
+function destination(i: Instrument, keyword: string) {
+  if (i.symbol) return instrumentPath(i.symbol) + "?" + new URLSearchParams({
+    name: i.name,
+    back: "/search?" + new URLSearchParams({ q: keyword }),
+  });
   if (i.boardId) return "/market?board=" + encodeURIComponent(i.boardId);
   if (i.kind === "板块") return "/market?tab=sectors";
   if (/^(jp|kr)-/.test(i.id)) return "/market?tab=jk";
@@ -215,7 +218,7 @@ export function Results({
                 {kind} · {items.length}
               </h2>
               {items.slice(0, tab === "全部" ? 4 : undefined).map((i) => {
-                const href = destination(i);
+                const href = destination(i, keyword);
                 const isExternal = href.startsWith("https");
                 return (
                   <Link key={i.id} prefetch={false} className={row} href={href}>
@@ -228,7 +231,7 @@ export function Results({
                     <span className="shrink-0 inline-flex items-center gap-1 font-medium text-[var(--brand)] text-xs">
                       {i.symbol ? (
                         <>
-                          记入账本
+                          查看详情
                           <svg
                             width="13"
                             height="13"

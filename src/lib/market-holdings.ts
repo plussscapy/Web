@@ -30,7 +30,7 @@ const APAC_MARKETS: Record<string, { suffix: string; timeZone: string; timeZoneL
   ASX: { suffix: ".AX", timeZone: "Australia/Sydney", timeZoneLabel: "悉尼时间" },
 };
 
-async function fetchApacHoldings(): Promise<Disclosure | undefined> {
+export async function fetchApacHoldings(): Promise<Disclosure | undefined> {
   // The 159687 product prospectus identifies SGX:LCU as its underlying ETF.
   const response = await fetch(APAC_HOLDINGS_URL, {
     headers: { "User-Agent": BROWSER_UA }, cache: "no-store", signal: AbortSignal.timeout(2_500),
@@ -54,7 +54,8 @@ async function fetchApacHoldings(): Promise<Disclosure | undefined> {
     const yahoo = market && /^[0-9A-Z]{3,6}$/.test(code)
       ? { symbol: code + market.suffix, timeZone: market.timeZone, timeZoneLabel: market.timeZoneLabel }
       : undefined;
-    holdings.push({ id, code: code ?? id, name, weight: Number(pct.slice(0, -1)), yahoo });
+    const symbol = exchange === "HKG" && /^\d{1,5}$/.test(code) ? "hk" + code.padStart(5, "0") : undefined;
+    holdings.push({ id, code: code ?? id, name, weight: Number(pct.slice(0, -1)), yahoo, symbol });
     if (holdings.length === 5) break;
   }
   if (!holdings.length) return;
@@ -67,7 +68,7 @@ async function fetchApacHoldings(): Promise<Disclosure | undefined> {
 }
 
 const TIME_ZONE_LABELS: Record<Venue, string> = { cn: "北京时间", hk: "香港时间", us: "美东时间" };
-function usInstrument(symbol: string): YahooInstrument {
+export function usInstrument(symbol: string): YahooInstrument {
   return { symbol: symbol.slice(2).replace(".", "-"), timeZone: "America/New_York", timeZoneLabel: "美东时间" };
 }
 
@@ -94,7 +95,7 @@ async function fetchYahooTrend(instrument: YahooInstrument): Promise<TrendPoint[
   });
 }
 
-async function fetchYahooHoldingQuote(instrument: YahooInstrument): Promise<MarketQuote | undefined> {
+export async function fetchYahooHoldingQuote(instrument: YahooInstrument): Promise<MarketQuote | undefined> {
   const result = await fetchYahooInstrument(instrument, "1d");
   const meta = result?.meta;
   const price = Number(meta?.regularMarketPrice);
@@ -115,17 +116,31 @@ export async function loadInstrumentTrend(
 ): Promise<InstrumentTrend> {
   const key = yahoo ? `yahoo:${yahoo.symbol}` : secid;
   const trend = await refreshMarketSnapshot<TrendPoint[]>(`market_instrument:${key}`, async (previous) => {
-    // Yahoo provides epoch timestamps for US stocks, avoiding assumptions about the input time zone.
-    const [primary, fallback] = await Promise.all([
-      yahoo ? fetchYahooTrend(yahoo).catch(() => []) : fetchEastmoneyTrends(secid, 1, UPSTREAM_TIMEOUT_MS).catch(() => []),
-      symbol && !yahoo ? fetchTencentTrend(symbol, UPSTREAM_TIMEOUT_MS).catch(() => []) : [],
-    ]);
-    const raw = (primary.at(-1)?.time ?? "") >= (fallback.at(-1)?.time ?? "") ? primary : fallback;
-    const points = cleanMinutes(filterBoardIntraday({ id: "", market: venue === "cn" ? "A股" : venue === "us" ? "美股" : "港股" }, raw));
+    const { points } = await fetchInstrumentTrend(secid, venue, yahoo, symbol);
     const latest = points.at(-1)?.time;
     return latest && latest >= (previous?.at(-1)?.time ?? "") ? points : undefined;
   });
   return { points: trend.data ?? [], timeZoneLabel: yahoo?.timeZoneLabel ?? (venue ? TIME_ZONE_LABELS[venue] : "") };
+}
+
+export async function fetchInstrumentTrend(
+  secid: string | undefined, venue?: Venue, yahoo?: YahooInstrument, symbol?: string,
+): Promise<InstrumentTrend> {
+  // Yahoo provides epoch timestamps for US stocks in their own exchange time zone.
+  const requests = [
+    ...(yahoo ? [fetchYahooTrend(yahoo)] : secid ? [fetchEastmoneyTrends(secid, 1, UPSTREAM_TIMEOUT_MS)] : []),
+    ...(symbol && !yahoo ? [fetchTencentTrend(symbol, UPSTREAM_TIMEOUT_MS)] : []),
+  ];
+  const results = await Promise.allSettled(requests);
+  const available = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  if (results.length && !available.length) throw new Error("Instrument trend unavailable");
+  const raw = available.reduce<TrendPoint[]>((latest, points) =>
+    (points.at(-1)?.time ?? "") > (latest.at(-1)?.time ?? "") ? points : latest, []);
+  const market = venue === "cn" ? "A股" : venue === "us" ? "美股" : "港股";
+  return {
+    points: cleanMinutes(filterBoardIntraday({ id: "", market }, raw)),
+    timeZoneLabel: yahoo?.timeZoneLabel ?? (venue ? TIME_ZONE_LABELS[venue] : ""),
+  };
 }
 
 export async function loadWatchlistInstrument(id: string): Promise<InstrumentTrend | null> {

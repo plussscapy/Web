@@ -327,6 +327,23 @@ export const BOARD_TENCENT_MAP: Record<string, { tencent: string; marketType: "c
   )),
 };
 
+export async function fetchTencentDailyCandles(symbol: string, marketType: "cn" | "hk" | "us", timeoutMs = 7_500) {
+  const endpoint = marketType === "us" ? "usfqkline" : "fqkline";
+  const param = encodeURIComponent(`${symbol},day,,,390,qfq`);
+  const res = await fetch(`https://web.ifzq.gtimg.cn/appstock/app/${endpoint}/get?param=${param}`, {
+    headers: { "User-Agent": BROWSER_UA, Referer: "https://gu.qq.com/" },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Tencent kline ${symbol} HTTP ${res.status}`);
+  const json = (await res.json()) as { data?: Record<string, { day?: string[][]; qfqday?: string[][] }> };
+  const data = json.data?.[symbol];
+  // Tencent's sixth field for Hong Kong indices can be traded value.
+  const fieldCount = marketType === "hk" ? 5 : 6;
+  const points = parseMarketPoints((data?.day ?? data?.qfqday ?? []).map(row => row.slice(0, fieldCount).join(",")), false)
+    .map((point): TrendPoint => ({ ...point, provider: "tencent" }));
+  return { points, adjustment: data?.day ? "不复权" : "前复权" };
+}
+
 export async function fetchBoardDailyCandles(boardId: string): Promise<TrendPoint[]> {
   const sector = thsSector(boardId);
   if (sector) return fetchThsHistory(sector, false);
@@ -349,22 +366,9 @@ export async function fetchBoardDailyCandles(boardId: string): Promise<TrendPoin
     return secid ? fetchEastmoneyDailyCandles(secid) : [];
   }
 
-  const symbol = quote.tencent;
-  const endpoint = quote.marketType === "us" ? "usfqkline" : "fqkline";
   try {
-    const res = await fetch(`https://web.ifzq.gtimg.cn/appstock/app/${endpoint}/get?param=${symbol},day,,,390,qfq`, {
-      headers: { "User-Agent": BROWSER_UA, Referer: "https://gu.qq.com/" },
-      signal: AbortSignal.timeout(7_500),
-    });
-    if (!res.ok) throw new Error(`Tencent kline ${symbol} HTTP ${res.status}`);
-    const json = (await res.json()) as {
-      data?: Record<string, { day?: string[][]; qfqday?: string[][] }>;
-    };
-    const data = json.data?.[symbol];
-    // Tencent's sixth field for Hong Kong indices can be traded value.
-    const fieldCount = quote.marketType === "hk" ? 5 : 6;
-    const points = parseMarketPoints((data?.day ?? data?.qfqday ?? []).map((row) => row.slice(0, fieldCount).join(",")), false);
-    if (points.length > 1) return points.map((point) => ({ ...point, provider: "tencent" }));
+    const { points } = await fetchTencentDailyCandles(quote.tencent, quote.marketType);
+    if (points.length > 1) return points;
   } catch {
     // Keep the Eastmoney option available when Tencent does not serve the index.
   }
@@ -404,7 +408,7 @@ async function fetchYahooChart(symbol: string, span: "2y" | "5d" | "1d", timeout
   return result?.meta?.symbol === symbol ? result : undefined;
 }
 
-async function fetchYahooDailyCandles(symbol: string): Promise<TrendPoint[]> {
+export async function fetchYahooDailyCandles(symbol: string): Promise<TrendPoint[]> {
   const data = await fetchYahooChart(symbol, "2y");
   const quotes = data?.indicators?.quote?.[0];
   if (!quotes) return [];

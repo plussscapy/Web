@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { LedgerContentSkeleton } from "@/components/PageSkeletons";
 import { RollingPrice } from "@/components/RollingPrice";
 import { ledgerSummary, type Book } from "@/lib/ledger";
-import type { InstrumentPrice } from "@/lib/instrument-prices";
-import { currencyFor } from "@/lib/instruments";
+import { useInstrumentPrices } from "@/components/useInstrumentPrices";
+import { currencyFor, instrumentPath } from "@/lib/instruments";
 import { Entry, type Editor, type EntryTarget } from "./Entry";
 import { useBook } from "./useBook";
 import s from "./ledger.module.css";
@@ -84,7 +85,7 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
   const [selected, setSelected] = useState(day);
   const daily = book.days[currency + selected];
   return (
-    <section className={`${s.card} anim-rise`} style={{ animationDelay: "70ms" }}>
+    <section className={s.card}>
       <div className={s.line}>
         <h2>收益日历</h2>
         <div className={s.line + " " + s.calendarNav}>
@@ -190,47 +191,18 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
 export function Ledger({ initial }: { initial?: EntryTarget }) {
   const [editor, setEditor] = useState<Editor | null>(initial ? { target: initial } : null);
   const [currency, setCurrency] = useState(initial ? currencyFor(initial.symbol) : "CNY");
-  const [prices, setPrices] = useState<InstrumentPrice[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [tick, setTick] = useState(0);
   const [day, setDay] = useState(today);
   const { book, owner, local, saving, issue, persist, importLocal } = useBook(!!editor);
   useEffect(() => {
     const timer = setInterval(() => {
       setDay(today());
-      if (!document.hidden) setTick((t) => t + 1);
     }, 60000);
     return () => {
       clearInterval(timer);
     };
   }, []);
   const holdings = book?.holdings ?? empty.holdings;
-  useEffect(() => {
-    if (!holdings.length) {
-      setLoading(false);
-      setPrices([]);
-      return;
-    }
-    const controller = new AbortController();
-    setLoading(true);
-    void (async () => {
-      const next: InstrumentPrice[] = [];
-      for (let i = 0; i < holdings.length; i += 12) {
-        const params = new URLSearchParams();
-        holdings.slice(i, i + 12).forEach((h) => params.append("symbol", h.symbol));
-        try {
-          const res = await fetch("/api/market/prices?" + params, { signal: controller.signal });
-          if (res.ok) next.push(...(await res.json()).items);
-        } catch {
-          /* Unavailable quotes are shown as missing, never zero. */
-        }
-        if (controller.signal.aborted) return;
-      }
-      setPrices(next);
-      setLoading(false);
-    })();
-    return () => controller.abort();
-  }, [holdings, tick]);
+  const { prices, loading, refresh } = useInstrumentPrices(holdings.map(holding => holding.symbol));
   const [official, setOfficial] = useState(false);
   const hasEstimate = prices.some(p => p.nav);
   const displayPrices = useMemo(() => !official ? prices : prices.map(p => p.nav
@@ -287,7 +259,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
   };
   return (
     <main className={"app-shell page-bottom-clearance " + s.shell}>
-      <div className={`${s.header} anim-rise`}>
+      <div className={s.header}>
         <h1>我的账本</h1>
         <span className={s.muted}>{owner ? saving ? "同步中…" : issue ? "同步异常" : "已同步到账号" : <a href="/me">登录后跨设备同步 ›</a>}</span>
       </div>
@@ -328,7 +300,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
               ))}
             </div>
           )}
-          <section className={`${s.card} ${s.hero} anim-rise`} style={{ animationDelay: "40ms" }}>
+          <section className={`${s.card} ${s.hero}`}>
             <div className={s.line}>
               <div className={s.line}>
                 <span className="text-sm font-medium" style={{ color: "var(--text-2)" }}>
@@ -395,14 +367,19 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
                 [
                   [total?.date && total.date !== day ? total.date.slice(5) + " 盈亏" : "当日估算盈亏", total?.latest],
                   ["涨跌幅", total?.percent],
+                  ["累计盈亏", total?.profit],
+                  ["持有收益率", total?.returnPct],
                 ] as const
               ).map(([label, v]) => (
                 <div key={label}>
                   <p className={s.muted}>{label}</p>
-                  <strong style={{ color: book.hidden ? undefined : tone(v) }}>{amount(v, true)}{label === "涨跌幅" && !book.hidden && v != null ? "%" : ""}</strong>
+                  <strong style={{ color: book.hidden ? undefined : tone(v) }}>{amount(v, true)}{(label === "涨跌幅" || label === "持有收益率") && !book.hidden && v != null ? "%" : ""}</strong>
                 </div>
               ))}
             </div>
+            {list.length > 0 && total?.returnPct == null && !book.hidden && (
+              <p className={s.muted}>同币种持仓的成本和报价齐全时显示累计收益。</p>
+            )}
             {list.length > 1 && !total?.date && !loading && (
               <p className={s.muted}>行情缺失或交易日期不一致，暂不合计涨跌。</p>
             )}
@@ -446,7 +423,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
               </button>
             </div>
           </section>
-          <section className={`${s.card} anim-rise`} style={{ animationDelay: "90ms" }}>
+          <section className={s.card}>
             <div className={s.line}>
               <h2>
                 我的持仓 <span className={s.muted}>{list.length} 只</span>
@@ -456,7 +433,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
                   type="button"
                   className={s.link}
                   disabled={loading}
-                  onClick={() => setTick((t) => t + 1)}
+                  onClick={refresh}
                 >
                   <svg
                     width="14"
@@ -502,36 +479,35 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
               <>
                 <div className={s.row + " " + s.muted}>
                   <span>标的 / 份额</span>
-                  <span>市值 / 现价</span>
+                  <span>市值 / 仓位</span>
                   <span>涨跌幅 / 盈亏</span>
                 </div>
-                {list.map((h) => (
-                  <button
-                    type="button"
-                    className={s.row}
-                    key={h.symbol}
-                    onClick={() => setEditor({ target: h })}
-                  >
-                    <span>
-                      <strong>{h.name}</strong>
-                      <small>
-                        {h.symbol} · {book.hidden ? "••" : h.units}
-                      </small>
-                    </span>
-                    <span>
-                      {amount(h.value)}
-                      <small>{h.quote ? Number(h.quote.price.toFixed(4)) : "待更新"}</small>
-                    </span>
-                    <span style={{ color: book.hidden ? undefined : tone(h.percent) }}>
-                      {amount(h.percent, true)}{!book.hidden && h.percent != null ? "%" : ""}
-                      <small style={{ color: book.hidden ? undefined : tone(h.latest) }}>
-                        {amount(h.latest, true)}
-                      </small>
-                    </span>
-                    <small style={{ gridColumn: "1 / -1", textAlign: "left" }}>
-                      {h.quote ? [h.quote.source, h.quote.coverage && ("覆盖 " + h.quote.coverage + "% · " + h.quote.disclosureDate + " 持仓"), h.quote.zone, h.quote.updatedAt].filter(Boolean).join(" · ") : "暂未取得报价"} · 点击编辑
-                    </small>
-                  </button>
+                {list.map(h => (
+                  <div key={h.symbol} className={s.positionRow}>
+                    <Link href={instrumentPath(h.symbol) + "?back=%2Fledger"} className={s.row}>
+                      <span>
+                        <strong>{h.name}</strong>
+                        <small>{h.symbol} · {book.hidden ? "••" : h.units}</small>
+                      </span>
+                      <span>
+                        {amount(h.value)}
+                        <small>仓位 {amount(h.weightPct)}{!book.hidden && h.weightPct != null ? "%" : ""}</small>
+                      </span>
+                      <span style={{ color: book.hidden ? undefined : tone(h.percent) }}>
+                        {amount(h.percent, true)}{!book.hidden && h.percent != null ? "%" : ""}
+                        <small>当日 {amount(h.latest, true)}</small>
+                      </span>
+                    </Link>
+                    <dl className={s.positionMetrics}>
+                      <div><dt>单位成本</dt><dd>{book.hidden ? "••••" : h.costPrice?.toLocaleString("zh-CN", { maximumFractionDigits: 6 }) ?? "—"}</dd></div>
+                      <div><dt>累计盈亏</dt><dd style={{ color: book.hidden ? undefined : tone(h.profit) }}>{amount(h.profit, true)}</dd></div>
+                      <div><dt>持有收益率</dt><dd style={{ color: book.hidden ? undefined : tone(h.returnPct) }}>{amount(h.returnPct, true)}{!book.hidden && h.returnPct != null ? "%" : ""}</dd></div>
+                    </dl>
+                    <div className={s.positionFooter}>
+                      <small>{h.quote ? [`现价 ${h.quote.price}`, h.quote.source, h.quote.zone, h.quote.updatedAt].filter(Boolean).join(" · ") : "暂未取得报价"}</small>
+                      <button type="button" className={s.link} onClick={() => setEditor({ target: h, locked: true })}>编辑持仓</button>
+                    </div>
+                  </div>
                 ))}
                 <p className={s.muted}>
                   每分钟刷新。涨跌幅与盈亏按所示交易日对比昨收或前次净值，日期不一致时不合计。重仓股估算仅计披露的前十大持仓贡献，其余持仓和汇率按不变处理。数据不足时使用已披露净值，实际净值以基金公告为准。
@@ -542,7 +518,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
         </div>
         <div className={s.column}>
           <Calendar book={book} day={day} currency={unit} />
-          <section className={`${s.card} anim-rise`} style={{ animationDelay: "120ms" }}>
+          <section className={s.card}>
             <h2>账本与隐私</h2>
             <div className="mt-2">
               <p className={s.muted}>
@@ -556,6 +532,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
         <Entry
           editor={editor}
           holdings={holdings}
+          price={displayPrices.find(quote => quote.symbol === editor.target?.symbol)}
           close={close}
           save={(next) => {
             const active = next.find((h) => !holdings.includes(h));

@@ -58,13 +58,13 @@ type TrendLabels = NonNullable<ReturnType<typeof trendWindow>> & {
   ticks: { y: number; price: number }[];
 };
 
-function TrendExtreme({ value, base, high }: { value: number; base: number; high: boolean }) {
+function TrendExtreme({ value, base, high, format }: { value: number; base: number; high: boolean; format: Intl.NumberFormat }) {
   const pct = base > 0 ? (value - base) / base * 100 : null;
   return (
     <span className={`absolute left-1 rounded px-1 ${high ? "top-1" : "bottom-1"}`}
       style={{ background: "var(--label-bg)" }}>
       <span className="sr-only">{high ? "可见最高价" : "可见最低价"}</span>
-      {priceFormat.format(value)}
+      {format.format(value)}
       {pct !== null && (
         <span className="ml-1" style={{ color: pct > 0 ? "var(--bull-fg)" : pct < 0 ? "var(--bear-fg)" : "var(--muted)" }}>
           {pct > 0 ? "+" : ""}{pct.toFixed(2)}%
@@ -108,9 +108,11 @@ export function MarketPriceChart({
   simulatedLandscape = false,
   onToggleFullscreen,
   fullscreenButtonRef,
+  valueLabel,
+  precision = 2,
 }: {
   name: string;
-  range: MarketRange;
+  range: MarketRange | "day" | "week" | "3m";
   points: TrendPoint[];
   prevClose: number;
   upColor: string;
@@ -127,6 +129,8 @@ export function MarketPriceChart({
   simulatedLandscape?: boolean;
   onToggleFullscreen?: () => void;
   fullscreenButtonRef?: RefObject<HTMLButtonElement | null>;
+  valueLabel?: "单位净值";
+  precision?: 2 | 3 | 4;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const model = useRef<{
@@ -152,14 +156,17 @@ export function MarketPriceChart({
   const [selectedTime, setSelectedTime] = useState<Time | null>(null);
   const [labels, setLabels] = useState<TrendLabels | null>(null);
   const intraday = range === "1d" || range === "5d";
-  const candleMode = !intraday;
+  const candleMode = !intraday && valueLabel !== "单位净值";
+  const format = useMemo(() => precision === 2 ? priceFormat : new Intl.NumberFormat("zh-CN", {
+    minimumFractionDigits: precision, maximumFractionDigits: precision,
+  }), [precision]);
   const compactTime = closeSummary != null;
   const rows = useMemo(() => points.flatMap((point) => {
     const time = chartTime(point);
     return time === null ? [] : [{ time, point }];
   }), [points]);
   const hasData = rows.length > 0;
-  const singlePoint = intraday && rows.length === 1;
+  const singlePoint = !candleMode && rows.length === 1;
   const hasVolume = points.some((point) => point.volume != null);
   const dark = theme === "dark";
   const referenceColor = dark ? "#64748b" : "#94a3b8";
@@ -201,13 +208,13 @@ export function MarketPriceChart({
         ? { visible: false, scaleMargins: { top: 0.13, bottom: 0.13 } }
         : { borderColor: border, minimumWidth: 66 },
       timeScale: {
-        visible: candleMode,
+        visible: !intraday,
         fixLeftEdge: intraday && !singlePoint,
         fixRightEdge: intraday && !singlePoint,
         lockVisibleTimeRangeOnResize: intraday,
         secondsVisible: false,
         borderColor: border,
-        rightOffset: singlePoint ? 0.5 : intraday ? 0 : 3,
+        rightOffset: singlePoint ? 0.5 : intraday || valueLabel ? 0 : 3,
         minBarSpacing: 0.5,
         shiftVisibleRangeOnNewBar: true,
         tickMarkFormatter: (time: Time) => {
@@ -220,7 +227,7 @@ export function MarketPriceChart({
         },
       },
       localization: {
-        priceFormatter: priceFormat.format,
+        priceFormatter: format.format,
         timeFormatter: (time: Time) => model.current?.rows.find((row) => row.time === time)?.point.time
           ?? model.current?.rows.find((row) => row.time === time)?.point.label ?? "",
       },
@@ -276,7 +283,7 @@ export function MarketPriceChart({
       model.current = null;
       chart.remove();
     };
-  }, [candleMode, compactTime, dark, downColor, hasData, hasVolume, intraday, range, referenceColor, singlePoint, upColor]);
+  }, [candleMode, compactTime, dark, downColor, format, hasData, hasVolume, intraday, range, referenceColor, singlePoint, upColor, valueLabel]);
 
   useEffect(() => {
     const state = model.current;
@@ -719,8 +726,8 @@ export function MarketPriceChart({
 
   const breaks = candleMode
     ? [["开", activePoint.open], ["高", activePoint.high], ["低", activePoint.low], ["收", activePoint.value]] as const
-    : [["价格", activePoint.value]] as const;
-  const sourceName = providerLabel(activePoint.provider);
+    : [[valueLabel ?? "价格", activePoint.value]] as const;
+  const sourceName = valueLabel === "单位净值" ? quoteSource ?? "天天基金单位净值" : providerLabel(activePoint.provider);
   const volumeConflict = intraday && points.some(p => p.volumeCheck === "conflict" &&
     p.time?.slice(0, 10) === activePoint.time?.slice(0, 10));
 
@@ -734,7 +741,7 @@ export function MarketPriceChart({
             <span key={label}>
               {label}{" "}
               <b className="font-semibold text-[var(--text)]">
-                {value == null ? "—" : priceFormat.format(value)}
+                {value == null ? "—" : format.format(value)}
               </b>
             </span>
           ))}
@@ -790,18 +797,18 @@ export function MarketPriceChart({
                 return (
                   <div key={y} className="absolute inset-x-0 flex items-center justify-between -translate-y-1/2"
                     style={{ top: y, color: neutral ? "var(--muted)" : pct > 0 ? "var(--bull-fg)" : "var(--bear-fg)" }}>
-                    <span className="px-1 bg-[var(--label-bg)]">{priceFormat.format(price)}</span>
+                    <span className="px-1 bg-[var(--label-bg)]">{format.format(price)}</span>
                     <span className="grow border-t border-dashed border-[var(--border)] opacity-60" />
                     <span className="px-1 bg-[var(--label-bg)]">{neutral ? "0.00" : (pct > 0 ? "+" : "") + pct.toFixed(2)}%</span>
                   </div>
                 );
               }) : (
                 <>
-                  <TrendExtreme high value={labels.high} base={changeBase} />
-                  {labels.low !== labels.high && <TrendExtreme high={false} value={labels.low} base={changeBase} />}
+                  <TrendExtreme high value={labels.high} base={changeBase} format={format} />
+                  {labels.low !== labels.high && <TrendExtreme high={false} value={labels.low} base={changeBase} format={format} />}
                   {!!reference && (
                     <span className="absolute bottom-1 right-1 rounded px-1" style={{ background: "var(--label-bg)" }}>
-                      {range === "5d" ? "最新" : "昨收"} {priceFormat.format(reference)}
+                      {range === "5d" ? "最新" : "昨收"} {format.format(reference)}
                     </span>
                   )}
                 </>

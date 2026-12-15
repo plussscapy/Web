@@ -15,7 +15,13 @@ export async function GET(request: NextRequest) {
   const [row] = await d1Query<{ book: string; revision: number }>(
     "SELECT book, revision FROM user_ledgers WHERE user_id = ?", [userId],
   );
-  return reply({ userId, revision: row?.revision ?? 0, book: row ? JSON.parse(row.book) : null });
+  if (!row) return reply({ userId, revision: 0, book: null });
+  try {
+    const book = cleanBook(JSON.parse(row.book));
+    return book ? reply({ userId, revision: row.revision, book }) : reply({}, 500);
+  } catch {
+    return reply({}, 500);
+  }
 }
 
 export async function PUT(request: NextRequest) {

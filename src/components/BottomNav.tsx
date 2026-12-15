@@ -16,7 +16,7 @@ const NAV_PADDING = 4;
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function getRouteIndex(pathname: string): number {
-  if (pathname.startsWith("/market")) return 1;
+  if (pathname.startsWith("/market") || pathname.startsWith("/instrument/")) return 1;
   if (pathname.startsWith("/ledger")) return 2;
   if (pathname.startsWith("/me")) return 3;
   return 0;
@@ -364,6 +364,7 @@ function BottomNavTabs({ pathname }: { pathname: string }) {
       aria-label="主导航"
       data-mounted={mounted ? "true" : "false"}
       data-scrubbing={isScrubbing ? "true" : "false"}
+      data-portfolio-route={routeIdx === 1 || routeIdx === 2 ? "true" : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishPointer(e, false)}

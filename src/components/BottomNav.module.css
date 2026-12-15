@@ -50,6 +50,14 @@
   transform: translate3d(-50%, 0, 0) scale(1);
 }
 
+.nav[data-portfolio-route="true"] {
+  background: var(--surface);
+}
+
+:global(html[data-theme="dark"]) .nav[data-portfolio-route="true"] {
+  background: var(--surface);
+}
+
 .nav[data-mounted="true"][data-scrubbing="true"] {
   transform: translate3d(-50%, 0, 0) scale(1.02);
   box-shadow:

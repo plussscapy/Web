@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { MacroOverview } from "./MacroOverview";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "@/components/AppProviders";
@@ -9,12 +10,14 @@ import { MarketFollowedBoardsSheet } from "@/components/MarketFollowedBoardsShee
 import { MarketPriceChart } from "@/components/MarketPriceChart";
 import { RollingPrice } from "@/components/RollingPrice";
 import { SectorBoardTabView } from "@/components/SectorBoardTabView";
-import { WatchlistTabView } from "@/components/WatchlistTabView";
+import { formatWatchlistValue, WatchlistTabView, watchlistQuote } from "@/components/WatchlistTabView";
+import { useInstrumentPrices } from "@/components/useInstrumentPrices";
+import { instrumentPath } from "@/lib/instruments";
+import { watchlistKey } from "@/lib/watchlist";
 import { useMarketPolling } from "@/components/useMarketPolling";
 import type { LiveMarketPayload, MarketUpdate } from "@/lib/db/market-store";
 import {
   DEFAULT_BOARD_IDS,
-  DEFAULT_WATCHLIST_IDS,
   FEATURED_MARKET_BOARD_COUNT,
   MARKET_RANGES,
   type MarketIndexData,
@@ -22,7 +25,7 @@ import {
   type TrendPoint,
 } from "@/lib/market-data";
 import { US_EXTENDED_ETFS, type UsExtendedMarket, type UsExtendedSymbol } from "@/lib/market-extended-contract";
-import { getMarketSessions, quoteStatus, toMarketLocalPoints, venueLabel, watchVenue } from "@/lib/market-sessions";
+import { getMarketSessions, quoteStatus, toMarketLocalPoints, venueLabel } from "@/lib/market-sessions";
 type MarketSubTab = "overview" | "watchlist" | "jk" | "sectors";
 type UsExtendedBoardId = keyof typeof US_EXTENDED_ETFS;
 type UsExtendedSessionId = keyof UsExtendedMarket["sessions"];
@@ -102,7 +105,7 @@ function formatSigned(val: number, suffix = ""): string {
 }
 
 export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPayload }) {
-  const { marketColor, resolvedTheme, marketBoardIds, setMarketBoardIds, marketWatchlistIds, hydrated } = useAppState();
+  const { marketColor, resolvedTheme, marketBoardIds, setMarketBoardIds, watchlistEntries, hydrated } = useAppState();
   const [liveMarket, setLiveMarket] = useState(initialMarket);
   const snapshotRef = useRef(initialMarket.snapshot);
   const [activeTab, setActiveTab] = useState<MarketSubTab>("overview");
@@ -934,7 +937,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     const board = params.get("board");
     const tab = params.get("tab");
     if (board) handleOpenBoardChart(board, { scrollToChart: true });
-    if (tab === "sectors" || tab === "jk") setActiveTab(tab);
+    if (tab === "sectors" || tab === "jk" || tab === "watchlist") setActiveTab(tab);
     openedFromSearch.current = true;
   }, [handleOpenBoardChart]);
 
@@ -974,8 +977,10 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
       ? `${extendedSymbol} 跟踪 ETF 美元报价 · ${activeTimeZoneLabel}`
       : marketSessions.timeZoneLabel;
   const pendingQuotes = !liveMarket.updatedAt && !refreshFailed;
-  const watchIds = marketWatchlistIds.length ? marketWatchlistIds : DEFAULT_WATCHLIST_IDS;
-  const watch = watchIds.slice(0, 4).flatMap(id => liveMarket.watchlist.filter(item => item.id === id));
+  const watch = watchlistEntries.slice(0, 4);
+  const { prices: watchPrices } = useInstrumentPrices(
+    watch.flatMap(entry => entry.symbol ? [entry.symbol] : []), activeTab === "overview" && hydrated,
+  );
   const sectors = allBoards.filter(b => b.category === "热门板块" && b.price > 0 && b.quoteMode !== "unavailable" && /^\d{4}-/.test(b.updatedAt));
   const sectorDay = sectors.map(b => b.updatedAt.slice(0, 10)).sort().at(-1);
   const leaders = sectors.filter(b => b.updatedAt.startsWith(sectorDay ?? ""))
@@ -1879,13 +1884,24 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
             <button className="market-heading" onClick={() => showTab("watchlist")}>
               <strong>我的自选</strong><span>全部自选 ›</span>
             </button>
-            {watch.map(item => (
-              <div className="market-watch" key={item.id}>
-                <span>{item.name}<small>{item.code} · {item.updatedAt ? venueLabel(watchVenue(item)).slice(0,2) + " " + item.updatedAt.slice(5,16) : "暂无报价时间"}</small></span>
-                <b>{item.price > 0 ? item.price.toFixed(item.decimals) : "—"}</b>
-                <b style={{color:item.price <= 0 || !item.changePct ? "var(--muted)" : item.changePct > 0 ? "var(--bull-fg)" : "var(--bear-fg)"}}>{item.price > 0 ? formatSigned(item.changePct,"%") : "—"}</b>
-              </div>
-            ))}
+            {watch.map(entry => {
+              const key = watchlistKey(entry);
+              const quote = watchlistQuote(entry, watchPrices.find(price => price.symbol === entry.symbol),
+                allBoards.find(board => board.id === entry.boardId));
+              const precision = entry.symbol?.startsWith("fund") ? 4 : entry.kind === "ETF" ? 3 : 2;
+              const content = <>
+                <span>{entry.name}<small>{key}{quote.date ? " · " + quote.date.slice(5, 16) : ""}</small></span>
+                <b>{formatWatchlistValue(quote.price, precision)}</b>
+                <b style={{ color: quote.percent ? quote.percent > 0 ? "var(--bull-fg)" : "var(--bear-fg)" : "var(--muted)" }}>
+                  {formatWatchlistValue(quote.percent, 2, true)}{quote.percent === undefined ? "" : "%"}
+                </b>
+              </>;
+              return entry.symbol
+                ? <Link className="market-watch" key={key} href={instrumentPath(entry.symbol) + "?" + new URLSearchParams({ name: entry.name })}>{content}</Link>
+                : <button className="market-watch w-full text-left" type="button" key={key}
+                    onClick={() => handleOpenBoardChart(entry.boardId!, { scrollToChart: true })}>{content}</button>;
+            })}
+            {!watch.length && <p className="text-xs text-[var(--muted)]">暂无自选标的</p>}
           </section>
           <MacroOverview />
             {/* Quick shortcut strip for key unfeatured real indices (e.g. S&P 500) + full index/sector catalog */}
@@ -1954,7 +1970,6 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
       ) : activeTab === "watchlist" ? (
         <WatchlistTabView
           onJumpToBoard={(boardId) => handleOpenBoardChart(boardId, { scrollToChart: true })}
-          watchlistCatalog={liveMarket.watchlist}
           boards={allBoards}
         />
       ) : activeTab === "jk" ? (

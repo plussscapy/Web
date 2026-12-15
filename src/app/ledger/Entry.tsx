@@ -2,20 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { currencyFor, holdingCandidates, resolveHolding, type Instrument } from "@/lib/instruments";
-import { isHolding, type Holding } from "@/lib/ledger";
+import { holdingFromAmount, isHolding, type Holding } from "@/lib/ledger";
+import { fetchInstrumentPrices } from "@/components/useInstrumentPrices";
+import type { InstrumentPrice } from "@/lib/instrument-prices";
 import s from "./ledger.module.css";
 
 export type EntryTarget = { symbol: string; name: string };
-export type Editor = { target?: EntryTarget; screenshot?: boolean };
+export type Editor = { target?: EntryTarget; screenshot?: boolean; locked?: boolean };
 
 export function Entry({
   editor,
   holdings,
+  price,
   close,
   save,
 }: {
   editor: Editor;
   holdings: Holding[];
+  price?: InstrumentPrice;
   close: () => void;
   save: (next: Holding[]) => Promise<string>;
 }) {
@@ -32,6 +36,25 @@ export function Entry({
   const resolved = target ?? resolveHolding(query, results);
   const current = holdings.find(h => h.symbol === resolved?.symbol);
   const [units, setUnits] = useState(current ? String(current.units) : "");
+  const [cost, setCost] = useState(current?.costPrice?.toString() ?? "");
+  const [mode, setMode] = useState<"units" | "amount">("units");
+  const [amount, setAmount] = useState("");
+  const [profit, setProfit] = useState("");
+  const [quote, setQuote] = useState<InstrumentPrice>();
+  const [requestingQuote, setRequestingQuote] = useState(false);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+  const symbol = resolved?.symbol;
+  const currentCost = current?.costPrice;
+  const currentUnits = current?.units;
+  const startingQuote = useRef(price);
+  const quoted = quote?.symbol === symbol ? quote : undefined;
+  const amountItem = mode === "amount" && resolved && quoted
+    ? holdingFromAmount(resolved, Number(amount), quoted.price, profit.trim() ? Number(profit) : undefined)
+    : undefined;
+  const shareItem = resolved ? {
+    ...resolved, units: Number(units), ...(cost.trim() ? { costPrice: Number(cost) } : {}),
+  } : undefined;
+  const item = mode === "amount" ? amountItem : shareItem;
   const [remove, setRemove] = useState(false);
   const worker = useRef<import("tesseract.js").Worker | null>(null);
   const closingRef = useRef(false);
@@ -123,12 +146,38 @@ export function Entry({
     };
   }, [query, target]);
 
+  useEffect(() => {
+    setCost(currentCost?.toString() ?? "");
+    if (currentUnits) setUnits(previous => previous || String(currentUnits));
+  }, [symbol, currentCost, currentUnits]);
+
+  useEffect(() => {
+    if (mode !== "amount" || !symbol) return;
+    setQuote(undefined);
+    const initial = startingQuote.current;
+    if (quoteAttempt === 0 && initial?.symbol === symbol) {
+      setQuote(initial);
+      setRequestingQuote(false);
+      return;
+    }
+    const controller = new AbortController();
+    setRequestingQuote(true);
+    void fetchInstrumentPrices([symbol], controller.signal).then(([next]) => {
+      if (controller.signal.aborted) return;
+      setQuote(next);
+      setRequestingQuote(false);
+    });
+    return () => controller.abort();
+  }, [mode, symbol, quoteAttempt]);
+
   async function recognize(file: File) {
     setError("");
     setRecognized("");
     setSuggestion("");
     setTarget(undefined);
     setUnits("");
+    setCost("");
+    setMode("units");
     setQuery("");
     if (file.size > 12_000_000) {
       setError("请使用小于 12 MB 的截图");
@@ -264,7 +313,7 @@ export function Entry({
             onKeyDown={e => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                dialog.current?.querySelector<HTMLInputElement>("#units")?.focus();
+                dialog.current?.querySelector<HTMLInputElement>(mode === "amount" ? "#amount" : "#units")?.focus();
               }
             }}
             onChange={(e) => { setResults([]); setError(""); setQuery(e.target.value); }}
@@ -286,12 +335,12 @@ export function Entry({
                   onClick={() => {
                     const existing = holdings.find((h) => h.symbol === i.symbol);
                     setTarget({ symbol: i.symbol!, name: i.name });
-                    dialog.current?.querySelector<HTMLInputElement>("#units")?.focus();
+                    dialog.current?.querySelector<HTMLInputElement>(mode === "amount" ? "#amount" : "#units")?.focus();
                     setError("");
                     setRemove(false);
-                    if (existing) {
-                      setUnits(String(existing.units));
-                    }
+                    if (existing) setUnits(String(existing.units));
+                    setAmount("");
+                    setProfit("");
                   }}
                 >
                   {i.name}
@@ -313,17 +362,22 @@ export function Entry({
               {target.symbol} · {currencyFor(target.symbol)}
             </small>
           </div>
-          <button
-            type="button"
-            className={s.inlineLink}
-            onClick={() => {
-              setTarget(undefined);
-              setUnits("");
-              setRemove(false);
-            }}
-          >
-            更换
-          </button>
+          {!editor.locked && (
+            <button
+              type="button"
+              className={s.inlineLink}
+              onClick={() => {
+                setTarget(undefined);
+                setUnits("");
+                setCost("");
+                setAmount("");
+                setProfit("");
+                setRemove(false);
+              }}
+            >
+              更换
+            </button>
+          )}
         </div>
       )}
       <form
@@ -332,8 +386,9 @@ export function Entry({
           e.preventDefault();
           if (busy || saving) return;
           if (!resolved) return setError("请先选择匹配的股票、ETF 或基金");
-          const item = { symbol: resolved.symbol, name: resolved.name, units: Number(units) };
-          if (!isHolding(item)) return setError("请填写大于 0 的有效份额");
+          if (!item || !isHolding(item)) {
+            return setError(mode === "amount" ? "请核对持有金额、收益与计价快照。" : "请核对份额与成本价。");
+          }
           setSaving(true);
           const message = await save(current ? holdings.map(h => h === current ? item : h) : [item, ...holdings]);
           setSaving(false);
@@ -341,22 +396,56 @@ export function Entry({
           else setError(message);
         }}
       >
-        <div className={s.fieldGroup}>
-          <label htmlFor="units" className={s.fieldLabel}>
-            持有份额 / 股数
-          </label>
-          <input
-            id="units"
-            type="number"
-            required
-            step="any"
-            min="0"
-            inputMode="decimal"
-            placeholder="例如 1000"
-            value={units}
-            onChange={(e) => setUnits(e.target.value)}
-          />
+        <div className={s.entryModes} role="group" aria-label="录入方式">
+          <button type="button" aria-pressed={mode === "units"} disabled={saving} onClick={() => { setMode("units"); setError(""); }}>按份额录入</button>
+          <button type="button" aria-pressed={mode === "amount"} disabled={saving} onClick={() => { setMode("amount"); setError(""); }}>按金额录入</button>
         </div>
+        <div className={s.entryInputs}>
+          {mode === "units" ? (
+            <>
+              <label className={s.fieldGroup}>
+                <span className={s.fieldLabel}>持有份额 / 股数</span>
+                <input id="units" type="number" required step="any" min="0" inputMode="decimal" value={units}
+                  onChange={e => setUnits(e.target.value)} />
+              </label>
+              <label className={s.fieldGroup}>
+                <span className={s.fieldLabel}>单位成本（选填）</span>
+                <input type="number" step="any" min="0" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className={s.fieldGroup}>
+                <span className={s.fieldLabel}>当前持有金额</span>
+                <input id="amount" type="number" required step="any" min="0" inputMode="decimal" value={amount}
+                  onChange={e => setAmount(e.target.value)} />
+              </label>
+              <label className={s.fieldGroup}>
+                <span className={s.fieldLabel}>持有收益（选填）</span>
+                <input type="number" step="any" inputMode="decimal" value={profit} onChange={e => setProfit(e.target.value)} />
+              </label>
+            </>
+          )}
+        </div>
+        {mode === "amount" && (
+          <div className={s.entryPreview} role="status" aria-live="polite">
+            {quoted ? (
+              <>
+                <div>{quoted.source} {quoted.price} · {quoted.updatedAt}{quoted.nav ? " · 估算不代表实际净值" : ""}</div>
+                <dl>
+                  <div><dt>反算份额</dt><dd>{amountItem?.units.toLocaleString("zh-CN", { maximumFractionDigits: 6 }) ?? "—"}</dd></div>
+                  <div><dt>反算单位成本</dt><dd>{amountItem?.costPrice?.toLocaleString("zh-CN", { maximumFractionDigits: 6 }) ?? "—"}</dd></div>
+                </dl>
+                {amount && !amountItem && <small>金额与反算成本必须大于 0。收益可以为负数。</small>}
+              </>
+            ) : (
+              <>
+                {requestingQuote ? "正在查询计价快照…" : symbol ? "暂未取得报价，可改按份额录入。" : "请先选择标的。"}
+                {symbol && !requestingQuote && <button type="button" className={s.inlineLink} onClick={() => setQuoteAttempt(value => value + 1)}>重试报价</button>}
+              </>
+            )}
+          </div>
+        )}
         {error && (
           <div role="alert" className={`${s.alert} anim-fade-soft mt-1`}>
             <svg
@@ -383,7 +472,7 @@ export function Entry({
           </button>
           <button
             className={s.primary}
-            disabled={busy || saving || !resolved || !isHolding({ ...resolved, units: Number(units) })}
+            disabled={busy || saving || !item || !isHolding(item)}
           >
             {saving ? "保存中…" : current ? "更新持仓" : "确认添加"}
           </button>

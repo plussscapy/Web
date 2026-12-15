@@ -8,6 +8,10 @@ import {
   type UserAvatarConfig,
 } from "@/lib/site-config";
 import { MAX_HISTORY_ITEMS, recentArticleIds } from "@/lib/reading-history";
+import {
+  decodeWatchlist, readWatchlist, replaceLegacyWatchlist, updateWatchlist, watchlistLegacyIds,
+  type Watchlist, type WatchlistOperation,
+} from "@/lib/watchlist";
 
 export const DEFAULT_USER_AVATAR: UserAvatarConfig = {
   type: "preset",
@@ -24,6 +28,7 @@ export interface CloudUserState {
   autoSummary: boolean;
   marketBoardIds: string[];
   marketWatchlistIds: string[];
+  marketWatchlist: Watchlist | null;
   bookmarks: string[];
   historyIds: string[];
   existsInCloud: boolean;
@@ -38,6 +43,7 @@ export interface UserProfilePatch {
   autoSummary?: boolean;
   marketBoardIds?: string[];
   marketWatchlistIds?: string[];
+  marketWatchlist?: Watchlist;
 }
 
 interface UserProfileRow {
@@ -89,6 +95,7 @@ export function buildDefaultUserState(userId: string): CloudUserState {
     autoSummary: true,
     marketBoardIds: [],
     marketWatchlistIds: [],
+    marketWatchlist: null,
     bookmarks: [],
     historyIds: [],
     existsInCloud: false,
@@ -133,6 +140,7 @@ export async function getUserState(userId: string): Promise<CloudUserState> {
     profile.theme === "dark" || profile.theme === "system" ? profile.theme : "light";
   const marketColor: MarketColorScheme = profile.market_color === "global" ? "global" : "cn";
   const fontSize: ReaderFontSize = profile.font_size === "large" ? "large" : "normal";
+  const marketWatchlist = decodeWatchlist(profile.market_watchlist_json);
 
   return {
     userId,
@@ -143,7 +151,8 @@ export async function getUserState(userId: string): Promise<CloudUserState> {
     fontSize,
     autoSummary: Boolean(profile.auto_summary),
     marketBoardIds: parseJsonArray(profile.market_board_ids_json),
-    marketWatchlistIds: parseJsonArray(profile.market_watchlist_json),
+    marketWatchlistIds: watchlistLegacyIds(marketWatchlist),
+    marketWatchlist,
     bookmarks,
     historyIds,
     existsInCloud: true,
@@ -162,7 +171,11 @@ export async function patchUserProfile(
   patch: UserProfilePatch
 ): Promise<CloudUserState> {
   if (!isD1Configured()) {
-    return { ...buildDefaultUserState(userId), ...patch };
+    const marketWatchlist = patch.marketWatchlist ?? readWatchlist(patch.marketWatchlistIds);
+    return {
+      ...buildDefaultUserState(userId), ...patch, marketWatchlist,
+      marketWatchlistIds: watchlistLegacyIds(marketWatchlist),
+    };
   }
 
   await ensureUserProfileRow(userId);
@@ -198,9 +211,10 @@ export async function patchUserProfile(
     updates.push("market_board_ids_json = ?");
     params.push(JSON.stringify(patch.marketBoardIds));
   }
-  if (Array.isArray(patch.marketWatchlistIds)) {
+  if (patch.marketWatchlist || Array.isArray(patch.marketWatchlistIds)) {
     updates.push("market_watchlist_json = ?");
-    params.push(JSON.stringify(patch.marketWatchlistIds));
+    const watchlist = patch.marketWatchlist ?? readWatchlist(patch.marketWatchlistIds);
+    params.push(JSON.stringify(watchlist ?? []));
   }
 
   if (updates.length > 0) {
@@ -210,6 +224,27 @@ export async function patchUserProfile(
   }
 
   return getUserState(userId);
+}
+
+export async function applyWatchlistOperation(userId: string, operation: WatchlistOperation | string[]): Promise<"ok" | "capacity" | "conflict"> {
+  await ensureUserProfileRow(userId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [profile] = await d1Query<Pick<UserProfileRow, "market_watchlist_json">>(
+      "SELECT market_watchlist_json FROM user_profiles WHERE user_id = ?", [userId],
+    );
+    if (!profile) return "conflict";
+    const current = profile.market_watchlist_json;
+    const list = decodeWatchlist(current);
+    const next = Array.isArray(operation) ? replaceLegacyWatchlist(list, operation) : updateWatchlist(list, operation);
+    if (next === undefined) return "capacity";
+    const [saved] = await d1Query<Pick<UserProfileRow, "user_id">>(
+      `UPDATE user_profiles SET market_watchlist_json = ?, updated_at = datetime('now')
+       WHERE user_id = ? AND market_watchlist_json = ? RETURNING user_id`,
+      [JSON.stringify(next ?? []), userId, current],
+    );
+    if (saved) return "ok";
+  }
+  return "conflict";
 }
 
 export async function toggleUserBookmark(

@@ -6,6 +6,10 @@ import { getAllArticles } from "@/lib/news-repository";
 import { clearNewsPosition } from "@/lib/news-position";
 import type { CloudUserState } from "@/lib/db/user-store";
 import {
+  decodeWatchlist, defaultWatchlist, parseWatchlistOperation, readWatchlist, updateWatchlist,
+  watchlistKey, type Watchlist, type WatchlistEntry, type WatchlistOperation,
+} from "@/lib/watchlist";
+import {
   SITE_CONFIG,
   type MarketColorScheme,
   type ReaderFontSize,
@@ -35,7 +39,7 @@ interface LocalUserSnapshot {
   fontSize: ReaderFontSize;
   autoSummary: boolean;
   marketBoardIds: string[];
-  marketWatchlistIds: string[];
+  marketWatchlist: Watchlist | null;
   bookmarks: string[];
   historyIds: string[];
 }
@@ -124,8 +128,10 @@ interface AppContextValue {
   bookmarkCounts: ReadonlyMap<string, number>;
   marketBoardIds: string[];
   setMarketBoardIds: (ids: string[]) => void;
-  marketWatchlistIds: string[];
-  setMarketWatchlistIds: (ids: string[]) => void;
+  watchlistEntries: WatchlistEntry[];
+  changeWatchlist: (operation: WatchlistOperation) => void;
+  watchlistIssue: string;
+  retryWatchlist: () => void;
   resetLocalData: () => void;
   activeArticleId: string | null;
   openArticle: (id: string) => void;
@@ -139,6 +145,38 @@ const AppContext = createContext<AppContextValue | null>(null);
 const DEFAULT_AVATAR: UserAvatarConfig = { type: "preset", presetId: "cobalt" };
 const STORAGE_SCOPE_KEY = "stock-news:storage-scope";
 const STORAGE_OWNER_KEY = "stock-news:storage-owner";
+const WATCHLIST_PENDING_KEY = "stock-news:watchlist-pending";
+const GUEST_WATCHLIST_DIRTY_KEY = "stock-news:guest-watchlist-dirty";
+
+interface PendingWatchlist {
+  owner: string;
+  operations: WatchlistOperation[];
+}
+
+function readPendingWatchlist(owner: string): PendingWatchlist {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WATCHLIST_PENDING_KEY) ?? "null");
+    if (saved?.owner === owner && Array.isArray(saved.operations)) {
+      const operations = saved.operations.flatMap((value: unknown) => {
+        const operation = parseWatchlistOperation(value);
+        return operation ? [operation] : [];
+      });
+      return { owner, operations };
+    }
+  } catch {
+    // Invalid or unavailable account cache.
+  }
+  return { owner, operations: [] };
+}
+
+function persistPendingWatchlist(pending: PendingWatchlist) {
+  try {
+    if (pending.operations.length) localStorage.setItem(WATCHLIST_PENDING_KEY, JSON.stringify(pending));
+    else localStorage.removeItem(WATCHLIST_PENDING_KEY);
+  } catch {
+    // Pending operations remain in memory.
+  }
+}
 
 const USER_DATA_STORAGE_KEYS = [
   SITE_CONFIG.storageKeys.theme,
@@ -151,6 +189,8 @@ const USER_DATA_STORAGE_KEYS = [
   SITE_CONFIG.storageKeys.history,
   SITE_CONFIG.storageKeys.marketBoardIds,
   SITE_CONFIG.storageKeys.marketWatchlist,
+  WATCHLIST_PENDING_KEY,
+  GUEST_WATCHLIST_DIRTY_KEY,
 ] as const;
 
 type StorageScope = "account" | "guest";
@@ -216,7 +256,7 @@ function hasNonDefaultGuestData(snapshot: LocalUserSnapshot): boolean {
     snapshot.bookmarks.length > 0 ||
     snapshot.historyIds.length > 0 ||
     snapshot.marketBoardIds.length > 0 ||
-    snapshot.marketWatchlistIds.length > 0 ||
+    snapshot.marketWatchlist !== null ||
     snapshot.userName !== SITE_CONFIG.defaultUserName ||
     snapshot.theme !== "light" ||
     snapshot.marketColor !== "cn" ||
@@ -457,7 +497,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [historyIds, setHistoryIds] = useState<string[]>([]);
   const [marketBoardIds, setMarketBoardIdsState] = useState<string[]>([]);
-  const [marketWatchlistIds, setMarketWatchlistIdsState] = useState<string[]>([]);
+  const [marketWatchlist, setMarketWatchlist] = useState<Watchlist | null>(null);
+  const [watchlistIssue, setWatchlistIssue] = useState("");
+  const watchlistPending = useRef<PendingWatchlist | null>(null);
+  const watchlistFlushing = useRef<number | null>(null);
   const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
@@ -470,6 +513,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   cloudSyncModeRef.current = cloudSyncMode;
 
   const guestDirtyOfflineRef = useRef<boolean>(false);
+  const guestWatchlistDirty = useRef(false);
   const guestSyncedToCloudRef = useRef<boolean>(false);
   const authTransitioningRef = useRef<boolean>(false);
   const reconcilingRef = useRef<boolean>(false);
@@ -482,7 +526,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     fontSize: "normal",
     autoSummary: true,
     marketBoardIds: [],
-    marketWatchlistIds: [],
+    marketWatchlist: null,
     bookmarks: [],
     historyIds: [],
   });
@@ -494,7 +538,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     fontSize,
     autoSummary,
     marketBoardIds,
-    marketWatchlistIds,
+    marketWatchlist,
     bookmarks,
     historyIds,
   };
@@ -523,7 +567,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     setBookmarks([]);
     setHistoryIds([]);
     setMarketBoardIdsState([]);
-    setMarketWatchlistIdsState([]);
+    setMarketWatchlist(null);
+    setWatchlistIssue("");
+    watchlistPending.current = null;
+    guestWatchlistDirty.current = false;
     setActiveArticleId(null);
     stateSnapshotRef.current = {
       userName: SITE_CONFIG.defaultUserName,
@@ -533,7 +580,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       fontSize: "normal",
       autoSummary: true,
       marketBoardIds: [],
-      marketWatchlistIds: [],
+      marketWatchlist: null,
       bookmarks: [],
       historyIds: [],
     };
@@ -556,7 +603,18 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       setBookmarks(remote.bookmarks);
       setHistoryIds(remote.historyIds);
       setMarketBoardIdsState(remote.marketBoardIds);
-      setMarketWatchlistIdsState(remote.marketWatchlistIds);
+      const pending = scope === "account"
+        ? (watchlistPending.current?.owner === remote.userId ? watchlistPending.current : readPendingWatchlist(remote.userId))
+        : null;
+      watchlistPending.current = pending;
+      const remoteWatchlist = scope === "guest" && guestWatchlistDirty.current && stateSnapshotRef.current.marketWatchlist
+        ? stateSnapshotRef.current.marketWatchlist
+        : remote.marketWatchlist === undefined ? readWatchlist(remote.marketWatchlistIds) : remote.marketWatchlist;
+      const watchlist = pending?.operations.reduce<Watchlist | null>(
+        (current, operation) => updateWatchlist(current, operation) ?? current, remoteWatchlist,
+      ) ?? remoteWatchlist;
+      setMarketWatchlist(watchlist);
+      setWatchlistIssue(pending?.operations.length ? "自选有待同步的更改。" : "");
 
       stateSnapshotRef.current = {
         userName: remote.userName,
@@ -566,7 +624,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         fontSize: remote.fontSize,
         autoSummary: remote.autoSummary,
         marketBoardIds: remote.marketBoardIds,
-        marketWatchlistIds: remote.marketWatchlistIds,
+        marketWatchlist: watchlist,
         bookmarks: remote.bookmarks,
         historyIds: remote.historyIds,
       };
@@ -582,7 +640,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           bookmarks: JSON.stringify(remote.bookmarks),
           history: JSON.stringify(remote.historyIds),
           marketBoardIds: JSON.stringify(remote.marketBoardIds),
-          marketWatchlist: JSON.stringify(remote.marketWatchlistIds),
+          marketWatchlist: JSON.stringify(watchlist),
         };
         for (const key of Object.keys(localValues) as (keyof typeof localValues)[]) {
           localStorage.setItem(SITE_CONFIG.storageKeys[key], localValues[key]);
@@ -633,6 +691,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         applyAuthMeta({ ...freshAuth, account: null });
         activeUserIdRef.current = nextUserId;
         clearLocalUserData("guest", nextUserId);
+        guestWatchlistDirty.current = false;
         guestDirtyOfflineRef.current = false;
         guestSyncedToCloudRef.current = false;
         if (isD1 && freshCloud?.state?.existsInCloud) {
@@ -734,6 +793,23 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     [sendUserWrite]
   );
 
+  const syncGuestWatchlist = useCallback(async (watchlist: Watchlist) => {
+    const epoch = sessionEpoch;
+    guestWatchlistDirty.current = true;
+    try { localStorage.setItem(GUEST_WATCHLIST_DIRTY_KEY, "1"); } catch { /* Guest state remains in memory. */ }
+    const response = await sendUserWrite("/api/user/state", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marketWatchlist: watchlist }),
+    });
+    if (!response?.ok || epoch !== sessionEpoch || accountRef.current || stateSnapshotRef.current.marketWatchlist !== watchlist) return;
+    const payload = await response.json().catch(() => null) as CloudStatePayload | null;
+    if (epoch !== sessionEpoch || accountRef.current || stateSnapshotRef.current.marketWatchlist !== watchlist ||
+        payload?.sourceMode !== "cloudflare-d1" || payload.authenticated) return;
+    guestWatchlistDirty.current = false;
+    try { localStorage.removeItem(GUEST_WATCHLIST_DIRTY_KEY); } catch { /* Ignore storage restriction. */ }
+  }, [sendUserWrite]);
+
   const persistLocalField = useCallback(
     (key: keyof typeof SITE_CONFIG.storageKeys, value: string) => {
       try {
@@ -791,7 +867,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           fontSize: snapshot.fontSize,
           autoSummary: snapshot.autoSummary,
           marketBoardIds: snapshot.marketBoardIds,
-          marketWatchlistIds: snapshot.marketWatchlistIds,
+          marketWatchlist: snapshot.marketWatchlist ?? undefined,
           bookmarks: snapshot.bookmarks,
           historyIds: snapshot.historyIds,
         }),
@@ -803,6 +879,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         if (payload?.sourceMode === "cloudflare-d1") {
           setCloudSyncMode("cloudflare-d1");
           cloudSyncModeRef.current = "cloudflare-d1";
+          guestWatchlistDirty.current = false;
+          try { localStorage.removeItem(GUEST_WATCHLIST_DIRTY_KEY); } catch { /* Ignore storage restriction. */ }
         }
         if (payload?.state?.userId) {
           activeUserIdRef.current = payload.state.userId;
@@ -815,7 +893,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
 
   const reloadAuthenticatedState = useCallback(
-    async (fallbackAccount: AuthAccount | null) => {
+    async (fallbackAccount: AuthAccount | null, guestWatchlist: Watchlist | null) => {
       const [freshAuth, freshCloud] = await Promise.all([readAuthMeta(), readCloudState()]);
 
       if (freshAuth) {
@@ -835,6 +913,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       }
 
       if (freshCloud?.state) {
+        if (guestWatchlist && freshCloud.sourceMode === "cloudflare-d1") {
+          const alreadyCopied = JSON.stringify(freshCloud.state.marketWatchlist) === JSON.stringify(guestWatchlist);
+          if (!alreadyCopied) {
+            const pending = readPendingWatchlist(freshCloud.state.userId);
+            pending.operations.push({ action: "merge", watchlist: guestWatchlist });
+            watchlistPending.current = pending;
+            persistPendingWatchlist(pending);
+          }
+        }
         applyCloudState(freshCloud.state, "account");
       } else {
         writeStorageOwnership("account", activeUserIdRef.current ?? undefined);
@@ -937,6 +1024,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       authTransitioningRef.current = true;
       setSyncingState(true);
       try {
+        const guestWatchlist = accountRef.current || readStorageScope() === "account" ? null : stateSnapshotRef.current.marketWatchlist;
         await flushGuestDataBeforeAuth();
         const result = await postAuthAction("login", { email, password });
         if (!result.ok) {
@@ -950,7 +1038,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         guestDirtyOfflineRef.current = false;
         guestSyncedToCloudRef.current = false;
 
-        await reloadAuthenticatedState(result.account ?? null);
+        await reloadAuthenticatedState(result.account ?? null, guestWatchlist);
         setAuthRevision((rev) => rev + 1);
         return {
           ...result,
@@ -977,6 +1065,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       authTransitioningRef.current = true;
       setSyncingState(true);
       try {
+        const guestWatchlist = accountRef.current || readStorageScope() === "account" ? null : stateSnapshotRef.current.marketWatchlist;
         await flushGuestDataBeforeAuth();
         const body: Record<string, unknown> = { email, password };
         if (turnstileToken) body.turnstileToken = turnstileToken;
@@ -993,7 +1082,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         guestDirtyOfflineRef.current = false;
         guestSyncedToCloudRef.current = false;
 
-        await reloadAuthenticatedState(result.account ?? null);
+        await reloadAuthenticatedState(result.account ?? null, guestWatchlist);
         setAuthRevision((rev) => rev + 1);
         return {
           ...result,
@@ -1192,7 +1281,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     let localBookmarks: string[] = [];
     let localHistory: string[] = [];
     let localBoards: string[] = [];
-    let localWatchlist: string[] = [];
+    let localWatchlist: Watchlist | null = null;
     const initialStorageScope = readStorageScope();
     const initialStorageOwner = readStorageOwner();
 
@@ -1267,13 +1356,13 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const rawWatchlist = localStorage.getItem(SITE_CONFIG.storageKeys.marketWatchlist);
-      if (rawWatchlist) {
-        const parsed = JSON.parse(rawWatchlist);
-        if (Array.isArray(parsed)) {
-          localWatchlist = parsed.filter((item): item is string => typeof item === "string");
-          setMarketWatchlistIdsState(localWatchlist);
+      if (initialStorageScope !== "account") {
+        localWatchlist = decodeWatchlist(localStorage.getItem(SITE_CONFIG.storageKeys.marketWatchlist));
+        if (localWatchlist && localStorage.getItem(GUEST_WATCHLIST_DIRTY_KEY) === "1") {
+          guestWatchlistDirty.current = true;
+          guestDirtyOfflineRef.current = true;
         }
+        setMarketWatchlist(localWatchlist);
       }
     } catch {
       // Ignore storage failures in restricted browser modes
@@ -1286,7 +1375,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         fontSize: localFont,
         autoSummary: localAutoSummary,
         marketBoardIds: localBoards,
-        marketWatchlistIds: localWatchlist,
+        marketWatchlist: localWatchlist,
         bookmarks: localBookmarks,
         historyIds: localHistory,
       };
@@ -1371,6 +1460,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       if (isStaleAccountCache) {
         sessionEpoch += 1;
         clearLocalUserData("guest", remoteUserId);
+        guestWatchlistDirty.current = false;
         guestDirtyOfflineRef.current = false;
         guestSyncedToCloudRef.current = false;
         if (isD1 && remote?.existsInCloud) {
@@ -1390,6 +1480,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       if (remote.existsInCloud) {
         guestSyncedToCloudRef.current = true;
         applyCloudState(remote, "guest");
+        if (guestWatchlistDirty.current && localWatchlist) void syncGuestWatchlist(localWatchlist);
       } else {
         const localSnapshot: LocalUserSnapshot = {
           userName: localUserName,
@@ -1399,7 +1490,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           fontSize: localFont,
           autoSummary: localAutoSummary,
           marketBoardIds: localBoards,
-          marketWatchlistIds: localWatchlist,
+          marketWatchlist: localWatchlist,
           bookmarks: localBookmarks,
           historyIds: localHistory,
         };
@@ -1413,7 +1504,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             fontSize: localFont,
             autoSummary: localAutoSummary,
             marketBoardIds: localBoards,
-            marketWatchlistIds: localWatchlist,
+            marketWatchlist: localWatchlist ?? undefined,
             bookmarks: localBookmarks,
             historyIds: localHistory,
           });
@@ -1426,7 +1517,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applyAuthMeta, applyCloudState, applyResolvedTheme, resetStateToDefaults, syncProfilePatch]);
+  }, [applyAuthMeta, applyCloudState, applyResolvedTheme, resetStateToDefaults, syncGuestWatchlist, syncProfilePatch]);
 
   useEffect(() => {
     let reading = false;
@@ -1483,6 +1574,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           applyAuthMeta({ ...freshAuth, account: null });
           activeUserIdRef.current = nextUserId;
           clearLocalUserData("guest", nextUserId);
+          guestWatchlistDirty.current = false;
           guestDirtyOfflineRef.current = false;
           guestSyncedToCloudRef.current = false;
           if (isD1 && freshCloud?.state?.existsInCloud) {
@@ -1816,15 +1908,90 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     [persistLocalField, syncProfilePatch]
   );
 
-  const setMarketWatchlistIds = useCallback(
-    (ids: string[]) => {
-      setMarketWatchlistIdsState(ids);
-      stateSnapshotRef.current.marketWatchlistIds = ids;
-      persistLocalField("marketWatchlist", JSON.stringify(ids));
-      syncProfilePatch({ marketWatchlistIds: ids });
-    },
-    [persistLocalField, syncProfilePatch]
-  );
+  const commitWatchlist = useCallback((watchlist: Watchlist | null) => {
+    stateSnapshotRef.current.marketWatchlist = watchlist;
+    setMarketWatchlist(watchlist);
+    persistLocalField("marketWatchlist", JSON.stringify(watchlist));
+  }, [persistLocalField]);
+
+  const flushWatchlist = useCallback(async () => {
+    const owner = activeUserIdRef.current;
+    const epoch = sessionEpoch;
+    const pending = watchlistPending.current;
+    if (!owner || !accountRef.current || pending?.owner !== owner ||
+        !pending.operations.length || watchlistFlushing.current === epoch) return;
+    watchlistFlushing.current = epoch;
+    try {
+      while (pending.operations.length && epoch === sessionEpoch) {
+        const operation = pending.operations[0];
+        const response = await sendUserWrite("/api/user/state", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ watchlistOperation: operation }),
+        });
+        if (epoch !== sessionEpoch || activeUserIdRef.current !== owner) return;
+        const payload = await response?.json().catch(() => null) as CloudStatePayload | null | undefined;
+        if (epoch !== sessionEpoch || activeUserIdRef.current !== owner) return;
+        if (!response?.ok || payload?.sourceMode !== "cloudflare-d1" || payload.state?.userId !== owner) {
+          setWatchlistIssue(response?.status === 422 ? "合并后的自选超过 500 项。" : "自选同步失败，请重试。");
+          return;
+        }
+        pending.operations.splice(pending.operations.indexOf(operation), 1);
+        persistPendingWatchlist(pending);
+        const watchlist = pending.operations.reduce<Watchlist | null>(
+          (current, change) => updateWatchlist(current, change) ?? current, payload.state.marketWatchlist,
+        );
+        commitWatchlist(watchlist);
+      }
+      setWatchlistIssue("");
+    } finally {
+      if (watchlistFlushing.current === epoch) watchlistFlushing.current = null;
+    }
+  }, [commitWatchlist, sendUserWrite]);
+
+  useEffect(() => {
+    void flushWatchlist();
+    const pending = () => {
+      const guest = stateSnapshotRef.current.marketWatchlist;
+      if (authStatus === "guest" && guestWatchlistDirty.current && guest) void syncGuestWatchlist(guest);
+      else void flushWatchlist();
+    };
+    window.addEventListener("online", pending);
+    return () => window.removeEventListener("online", pending);
+  }, [authRevision, authStatus, flushWatchlist, syncGuestWatchlist]);
+
+  const changeWatchlist = useCallback((operation: WatchlistOperation) => {
+    if (authStatus === "loading" || authTransitioningRef.current ||
+        (!activeUserIdRef.current && (accountRef.current || readStorageScope() === "account"))) {
+      setWatchlistIssue("账号正在同步，请稍后再试。");
+      return;
+    }
+    const next = updateWatchlist(stateSnapshotRef.current.marketWatchlist, operation);
+    if (!next) {
+      setWatchlistIssue("自选最多可保存 500 项。");
+      return;
+    }
+    commitWatchlist(next);
+    if (!accountRef.current || !activeUserIdRef.current) {
+      void syncGuestWatchlist(next);
+      setWatchlistIssue("");
+      return;
+    }
+    const owner = activeUserIdRef.current;
+    const pending = watchlistPending.current?.owner === owner
+      ? watchlistPending.current : readPendingWatchlist(owner);
+    watchlistPending.current = pending;
+    const pendingMerge = pending.operations.findIndex(change => change.action === "merge");
+    const merge = pending.operations[pendingMerge];
+    if (operation.action === "remove" && merge?.action === "merge" && watchlistFlushing.current === null) {
+      merge.watchlist = { ...merge.watchlist, entries: merge.watchlist.entries.filter(entry => watchlistKey(entry) !== operation.key) };
+      pending.operations.splice(pendingMerge, 0, operation);
+    } else {
+      pending.operations.push(operation);
+    }
+    persistPendingWatchlist(pending);
+    void flushWatchlist();
+  }, [authStatus, commitWatchlist, flushWatchlist, syncGuestWatchlist]);
 
   const toggleBookmark = useCallback(
     (id: string) => {
@@ -2011,8 +2178,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         bookmarkCounts,
         marketBoardIds,
         setMarketBoardIds,
-        marketWatchlistIds,
-        setMarketWatchlistIds,
+        watchlistEntries: marketWatchlist?.entries ?? defaultWatchlist,
+        changeWatchlist,
+        watchlistIssue,
+        retryWatchlist: flushWatchlist,
         resetLocalData,
         activeArticleId,
         openArticle,

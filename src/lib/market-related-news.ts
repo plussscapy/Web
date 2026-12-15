@@ -1,6 +1,7 @@
 import { fetchArticleMentions } from "@/lib/db/articles-store";
 import { ALL_WATCHLIST_CATALOG, type WatchlistItem } from "@/lib/market-data";
 import type { PublicationType, SourceTier } from "@/lib/types";
+import type { Instrument } from "@/lib/instruments";
 
 type MatchType = "symbol" | "theme";
 
@@ -38,6 +39,32 @@ function makeThemePattern(theme: string): RegExp {
   const start = /^[a-z]/i.test(theme) ? "(?<![a-z0-9])" : "";
   const end = /[a-z0-9]$/i.test(theme) ? "(?![a-z0-9])" : "";
   return new RegExp(`${start}${literal}${end}`, "i");
+}
+
+export async function loadInstrumentNews(instrument: Instrument, now = new Date()): Promise<RelatedMarketNewsItem[]> {
+  const candidates = await fetchArticleMentions(new Date(now.getTime() - 7 * 86400000).toISOString(), now.toISOString());
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const code = escape(instrument.code);
+  const symbol = escape(instrument.symbol ?? instrument.code);
+  const needsContext = instrument.symbol?.startsWith("us") && instrument.code.length <= 3;
+  const codePattern = new RegExp(needsContext
+    ? `(?:^|[^a-z0-9.])(?:\\$${code}|(?:nasdaq|nyse|amex|us)[.: ]?${code})(?![a-z0-9.])`
+    : `(?:^|[^a-z0-9.])(?:${symbol}|${code})(?![a-z0-9]|\\.\\d)`, "i");
+  const normalize = (value: string) => value.normalize("NFKC").toLowerCase();
+  const name = normalize(instrument.name).trim();
+  const compactName = name.replace(/\s+/g, "");
+  const namePattern = /^[a-z0-9 .-]+$/.test(name) && name.length >= 4 ? makeThemePattern(name) : undefined;
+  const matches = candidates.filter(article => [article.title, article.subtitle ?? "", article.excerpt].some(raw => {
+    const field = normalize(raw);
+    return codePattern.test(field) || Boolean(namePattern?.test(field)) ||
+      (/[^\x00-\x7f]/.test(name) && field.replace(/\s+/g, "").includes(compactName));
+  }));
+  return matches.sort((a, b) => Date.parse(b.publishedAt ?? "") - Date.parse(a.publishedAt ?? ""))
+    .slice(0, MAX_ITEMS).flatMap(article => article.publishedAt ? [{
+      id: article.id, title: article.title, source: article.source, sourceTier: article.sourceTier,
+      publicationType: article.publicationType, publishedAt: article.publishedAt,
+      filingType: article.filingType ?? undefined, matchType: "symbol" as const,
+    }] : []);
 }
 
 export async function loadRelatedMarketNews(
