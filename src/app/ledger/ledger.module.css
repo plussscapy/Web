@@ -604,3 +604,55 @@ button.row:active {
     font-size: 16px;
   }
 }
+
+@media (max-width: 639px) {
+  .dialog {
+    bottom: var(--keyboard, 0px);
+    max-height: calc(var(--visible, 100dvh) - 8px);
+    border-radius: 20px 20px 0 0;
+  }
+  .card { border-radius: 16px; }
+}
+.dialog[data-compact="true"] {
+  inset: auto 0 var(--keyboard, 0px);
+  margin: 0 auto;
+  max-height: calc(var(--visible, 100dvh) - 4px);
+  padding: 10px 16px 14px;
+  transform: none;
+  transition: none;
+}
+.dialog[data-compact="true"] .sheetHandle,
+.dialog[data-compact="true"] .actions .secondary { display: none; }
+.dialog[data-compact="true"] .dialogHeader { margin: 0 0 6px; }
+.dialog[data-compact="true"] .results {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+.dialog[data-compact="true"] .results button {
+  flex: none;
+  width: auto;
+  padding: 6px 10px;
+  background: var(--subtle);
+}
+.dialog[data-compact="true"] .entryForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(108px, 38%);
+  align-items: end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.dialog[data-compact="true"] .actions { display: flex; margin: 0; }
+.dialog[data-compact="true"] .primary { width: 100%; min-height: 46px; }
+.dialog[data-compact="true"] .alert { grid-area: 2 / 1 / 3 / -1; }
+@media (max-width: 420px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(76px, 26%) minmax(67px, 22%);
+    font-variant-numeric: tabular-nums;
+  }
+  .row.muted { font-size: 11px; }
+}
+@media (max-width: 359px) {
+  .row { font-size: 12px; padding-inline: 4px; gap: 3px; }
+  .row small { font-size: 10px; }
+}

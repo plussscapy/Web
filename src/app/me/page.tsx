@@ -642,6 +642,10 @@ export default function MePage() {
               boxShadow: "var(--shadow-card)",
             }}
           >
+            <button type="button" onClick={() => window.dispatchEvent(new Event("trendlens:install"))}
+              className="w-full min-h-[52px] px-4 flex items-center justify-between text-sm border-b border-[var(--border)]">
+              添加到主屏幕 <ChevronRight />
+            </button>
             <button
               type="button"
               onClick={() => setResetModalOpen(true)}

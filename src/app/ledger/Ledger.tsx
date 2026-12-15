@@ -3,14 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { LedgerContentSkeleton } from "@/components/PageSkeletons";
 import { RollingPrice } from "@/components/RollingPrice";
-import { isHolding, ledgerSummary, type Holding } from "@/lib/ledger";
+import { ledgerSummary, type Book } from "@/lib/ledger";
 import type { InstrumentPrice } from "@/lib/instrument-prices";
 import { currencyFor } from "@/lib/instruments";
 import { Entry, type Editor, type EntryTarget } from "./Entry";
+import { useBook } from "./useBook";
 import s from "./ledger.module.css";
 
-const storageKey = "trendlens.ledger.v1";
-type Book = { holdings: Holding[]; hidden: boolean; days: Record<string, number> };
 const empty: Book = { holdings: [], hidden: false, days: {} };
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 const tone = (n?: number) => (!n ? "var(--text)" : n > 0 ? "var(--bull-fg)" : "var(--bear-fg)");
@@ -189,45 +188,20 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
 }
 
 export function Ledger({ initial }: { initial?: EntryTarget }) {
-  const [book, setBook] = useState<Book>();
-  const [issue, setIssue] = useState("");
   const [editor, setEditor] = useState<Editor | null>(initial ? { target: initial } : null);
   const [currency, setCurrency] = useState(initial ? currencyFor(initial.symbol) : "CNY");
   const [prices, setPrices] = useState<InstrumentPrice[]>([]);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
   const [day, setDay] = useState(today);
+  const { book, owner, local, saving, issue, persist, importLocal } = useBook(!!editor);
   useEffect(() => {
-    function load() {
-      try {
-        const raw = localStorage.getItem(storageKey);
-        const data: Book = raw ? JSON.parse(raw) : empty;
-        if (
-          !Array.isArray(data.holdings) ||
-          !data.holdings.every(isHolding) ||
-          !data.days ||
-          typeof data.days !== "object" ||
-          typeof data.hidden !== "boolean"
-        )
-          throw new Error();
-        setBook(data);
-        setIssue("");
-      } catch {
-        setIssue("无法读取本机账本，请检查浏览器存储权限。原数据未被覆盖。");
-      }
-    }
-    load();
-    const sync = (e: StorageEvent) => {
-      if (e.key === storageKey) load();
-    };
-    window.addEventListener("storage", sync);
     const timer = setInterval(() => {
       setDay(today());
       if (!document.hidden) setTick((t) => t + 1);
     }, 60000);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("storage", sync);
     };
   }, []);
   const holdings = book?.holdings ?? empty.holdings;
@@ -257,20 +231,13 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
     })();
     return () => controller.abort();
   }, [holdings, tick]);
-  const { rows, totals } = useMemo(() => ledgerSummary(holdings, prices, day), [holdings, prices, day]);
-  function persist(next: Book) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      setBook(next);
-      setIssue("");
-      return true;
-    } catch {
-      setIssue("本机存储不可用，本次修改未保存。");
-      return false;
-    }
-  }
+  const [official, setOfficial] = useState(false);
+  const hasEstimate = prices.some(p => p.nav);
+  const displayPrices = useMemo(() => !official ? prices : prices.map(p => p.nav
+    ? { symbol: p.symbol, ...p.nav, source: "天天基金净值" as const } : p), [official, prices]);
+  const { rows, totals } = useMemo(() => ledgerSummary(holdings, displayPrices, day), [holdings, displayPrices, day]);
   useEffect(() => {
-    if (!book || loading) return;
+    if (!book || loading || editor || saving || issue || (official && hasEstimate)) return;
     const days = { ...book.days };
     let changed = false;
     for (const t of totals) {
@@ -281,7 +248,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
       }
     }
     if (changed) persist({ ...book, days });
-  }, [book, totals, day, loading]);
+  }, [book, totals, day, loading, editor, saving, issue, official, hasEstimate]);
   if (!book) {
     if (issue) {
       return (
@@ -302,7 +269,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
               <circle cx="12" cy="12" r="10" />
               <path d="M12 8v4M12 16h.01" />
             </svg>
-            <span>{issue}</span>
+            <span>{issue}</span><button type="button" onClick={() => location.reload()}>刷新</button>
           </div>
         </main>
       );
@@ -322,8 +289,14 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
     <main className={"app-shell page-bottom-clearance " + s.shell}>
       <div className={`${s.header} anim-rise`}>
         <h1>我的账本</h1>
-        <span className={s.muted}>仅存本机 · 无需绑定账户</span>
+        <span className={s.muted}>{owner ? saving ? "同步中…" : issue ? "同步异常" : "已同步到账号" : <a href="/me">登录后跨设备同步 ›</a>}</span>
       </div>
+      {owner && local && (
+        <div className={s.line}>
+          <span className={s.muted}>本机另有 {local.holdings.length} 只持仓及日历</span>
+          <button type="button" className={s.link} disabled={saving} onClick={importLocal}>导入当前账号</button>
+        </div>
+      )}
       {issue && (
         <div role="alert" className={`${s.alert} anim-fade-soft`}>
           <svg
@@ -341,16 +314,25 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
             <circle cx="12" cy="12" r="10" />
             <path d="M12 8v4M12 16h.01" />
           </svg>
-          <span>{issue}</span>
+          <span>{issue}</span><button type="button" onClick={() => location.reload()}>刷新</button>
         </div>
       )}
       <div className={s.grid}>
         <div className={s.column}>
+          {hasEstimate && (
+            <div role="group" aria-label="基金计价方式" className="grid grid-cols-2 rounded-xl bg-[var(--subtle)] p-1">
+              {["重仓股估算", "已披露净值"].map((label, index) => (
+                <button key={label} type="button" aria-pressed={official === !!index}
+                  className="min-h-11 rounded-lg text-sm font-semibold aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--brand)]"
+                  onClick={() => setOfficial(!!index)}>{label}</button>
+              ))}
+            </div>
+          )}
           <section className={`${s.card} ${s.hero} anim-rise`} style={{ animationDelay: "40ms" }}>
             <div className={s.line}>
               <div className={s.line}>
                 <span className="text-sm font-medium" style={{ color: "var(--text-2)" }}>
-                  总资产 · {unit}
+                  {list.some(h => h.quote?.coverage) ? "估算总资产" : "总资产"} · {unit}
                 </span>
                 <button
                   type="button"
@@ -411,16 +393,19 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
             <div className={s.metrics}>
               {(
                 [
-                  ["今日估算盈亏", total?.daily],
-                  ["持有收益", total?.profit],
+                  [total?.date && total.date !== day ? total.date.slice(5) + " 盈亏" : "当日估算盈亏", total?.latest],
+                  ["涨跌幅", total?.percent],
                 ] as const
               ).map(([label, v]) => (
                 <div key={label}>
                   <p className={s.muted}>{label}</p>
-                  <strong style={{ color: book.hidden ? undefined : tone(v) }}>{amount(v, true)}</strong>
+                  <strong style={{ color: book.hidden ? undefined : tone(v) }}>{amount(v, true)}{label === "涨跌幅" && !book.hidden && v != null ? "%" : ""}</strong>
                 </div>
               ))}
             </div>
+            {list.length > 1 && !total?.date && !loading && (
+              <p className={s.muted}>行情缺失或交易日期不一致，暂不合计涨跌。</p>
+            )}
             <div className={s.actions}>
               <button type="button" className={s.primary} onClick={() => setEditor({})}>
                 <svg
@@ -495,7 +480,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
             {!list.length ? (
               <div className="text-center py-9">
                 <strong className="block mb-2">添加第一笔持仓</strong>
-                <p className={s.muted}>搜索基金、ETF 或股票，填写份额与单位成本。</p>
+                <p className={s.muted}>搜索基金、ETF 或股票，填写持有份额或股数。</p>
                 <button type="button" className={s.link} onClick={() => setEditor({})}>
                   <span>搜索并添加</span>
                   <svg
@@ -518,7 +503,7 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
                 <div className={s.row + " " + s.muted}>
                   <span>标的 / 份额</span>
                   <span>市值 / 现价</span>
-                  <span>持有 / 今日</span>
+                  <span>涨跌幅 / 盈亏</span>
                 </div>
                 {list.map((h) => (
                   <button
@@ -535,22 +520,21 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
                     </span>
                     <span>
                       {amount(h.value)}
-                      <small>{h.quote?.price ?? "待更新"}</small>
+                      <small>{h.quote ? Number(h.quote.price.toFixed(4)) : "待更新"}</small>
                     </span>
-                    <span style={{ color: book.hidden ? undefined : tone(h.profit) }}>
-                      {amount(h.profit, true)}
-                      <small style={{ color: book.hidden ? undefined : tone(h.daily) }}>
-                        {amount(h.daily, true)}
+                    <span style={{ color: book.hidden ? undefined : tone(h.percent) }}>
+                      {amount(h.percent, true)}{!book.hidden && h.percent != null ? "%" : ""}
+                      <small style={{ color: book.hidden ? undefined : tone(h.latest) }}>
+                        {amount(h.latest, true)}
                       </small>
                     </span>
                     <small style={{ gridColumn: "1 / -1", textAlign: "left" }}>
-                      {h.quote ? h.quote.source + " · " + h.quote.updatedAt : "暂未取得报价"} · 点击编辑
+                      {h.quote ? [h.quote.source, h.quote.coverage && ("覆盖 " + h.quote.coverage + "% · " + h.quote.disclosureDate + " 持仓"), h.quote.zone, h.quote.updatedAt].filter(Boolean).join(" · ") : "暂未取得报价"} · 点击编辑
                     </small>
                   </button>
                 ))}
                 <p className={s.muted}>
-                  分币种汇总。当天估算按当前份额与昨收差额计算，未计交易、分红及手续费。净值或行情缺失、跨日时，对应收益显示为
-                  —。
+                  每分钟刷新。涨跌幅与盈亏按所示交易日对比昨收或前次净值，日期不一致时不合计。重仓股估算仅计披露的前十大持仓贡献，其余持仓和汇率按不变处理。数据不足时使用已披露净值，实际净值以基金公告为准。
                 </p>
               </>
             )}
@@ -559,10 +543,10 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
         <div className={s.column}>
           <Calendar book={book} day={day} currency={unit} />
           <section className={`${s.card} anim-rise`} style={{ animationDelay: "120ms" }}>
-            <h2>本机存储</h2>
+            <h2>账本与隐私</h2>
             <div className="mt-2">
               <p className={s.muted}>
-                账本由此浏览器的所有使用者共享，退出账号后保留，清除网站数据会丢失。仅发送检索词和标的代码查询行情，截图、份额与成本不会上传。
+                {owner ? "持仓、份额和收益日历保存在当前账号，登录同一账号即可同步。" : "访客记录保存在当前浏览器。登录后可将本机记录导入账号，跨设备同步。"}截图只在本机识别。
               </p>
             </div>
           </section>

@@ -1021,3 +1021,106 @@ html[data-theme="dark"] .floating-masthead--surface {
     transform: none !important;
   }
 }
+
+/* Keep market controls, the chart and its axes on the same visual plane. */
+.market-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.market-tabs, .market-metrics {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+}
+.market-tabs { border-bottom: 1px solid var(--border); }
+.market-tabs button { min-height: 44px; position: relative; }
+.market-tabs [aria-selected="true"]::after {
+  content: ""; position: absolute; bottom: -1px; left: 25%; right: 25%;
+  height: 3px; border-radius: 2px; background: var(--brand);
+}
+.market-tools, .market-index-grid button > span, .market-heading, .market-leaders button {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+}
+.market-tools { gap: 14px; font-size: 12px; color: var(--muted); margin: -8px 0 -2px; }
+.market-tools span { margin-right: auto; }
+.market-tools button { min-height: 44px; color: var(--brand); font-weight: 600; }
+.market-index-grid, .market-leaders {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px;
+}
+.market-index-grid button {
+  border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px;
+  background: var(--surface); font-size: 13px; text-align: left; line-height: 1.45;
+}
+.market-index-grid button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); }
+.market-index-grid button b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-index-grid button strong { font-size: clamp(15px,4.4vw,19px); letter-spacing: -.025em; }
+.market-shell :is(.market-index-grid,.market-summary) small {
+  display: block; color: var(--muted); font-size: 11px; white-space: nowrap;
+}
+.market-chart-panel, .market-summary {
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 12px;
+}
+.market-stage { display: flex; flex-direction: column; gap: 6px; }
+.market-metrics { border-top: 1px solid var(--border); padding-top: 10px; gap: 10px 5px; margin-top: 10px; }
+.market-metrics > div { background: transparent !important; }
+.market-summary { padding: 0 14px 8px; }
+.market-heading { width: 100%; min-height: 46px; font-size: 15px; }
+.market-heading span { color: var(--brand); font-size: 12px; }
+.market-leaders { gap: 0 18px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.market-leaders button, .market-watch { min-height: 50px; text-align: left; font-size: 13px; }
+.market-leaders b { white-space: nowrap; }
+.market-watch {
+  display: grid; gap: 10px; align-items: center; grid-template-columns: 1fr auto 68px;
+  border-top: 1px solid var(--border);
+}
+.market-watch b { text-align: right; }
+.market-leaders span,.market-watch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-shell :is(button,summary) { cursor: pointer; }
+.market-shell .market-plot { height: clamp(162px, calc(100svh - 548px - var(--safe-b) - var(--safe-t)), 338px); }
+@media (max-width: 639px) {
+  .market-shell[data-market-tab="overview"] { padding-inline: 10px; }
+  .market-chart-panel { padding: 10px; }
+  .market-stage > div:first-child { gap: 3px; }
+  .market-stage > div:first-child > div:first-child > div:last-child { margin-top: 3px; gap: 5px; }
+  .market-stage > div:first-child > div:first-child > div:last-child > span:first-child { font-size: clamp(20px,6.3vw,26px); }
+  .market-stage > div:first-child > div:first-child > div:last-child > span:last-child { padding: 0; background: none !important; }
+  .market-stage .market-periods { gap: 4px; }
+  .market-stage .market-periods > button { padding: 0; width: 44px; }
+  .market-stage .market-periods > button span { display:none; }
+  .market-stage .market-periods > [role="group"] { gap: 3px; flex-wrap: nowrap; }
+  .market-stage .market-periods button[aria-pressed] { padding-inline: 3px; min-width: 40px; background: transparent !important; }
+  .market-stage .market-periods button[aria-pressed="true"] { background: var(--brand-soft) !important; }
+  .market-stage .market-periods button[aria-haspopup] span { max-width: 54px; }
+  .market-stage .market-periods > [role="group"] > div { flex: none; }
+  .market-stamp { font-size: 11px; }
+  .market-tools { margin-top: -10px; }
+}
+@media (max-width: 359px) {
+  .market-index-grid button { padding-inline: 6px; font-size: 12px; }
+  .market-stage .market-periods button[aria-pressed] { min-width: 32px; }
+  .market-stage .market-periods button[aria-haspopup] span { max-width: 36px; }
+  .market-leaders { grid-template-columns: 1fr; }
+}
+@media (min-width: 640px) {
+  .market-index-grid, .market-leaders { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .market-shell .market-plot { height: clamp(245px,calc(100svh - 500px),500px); }
+  .market-chart-panel { padding: 18px; }
+  .market-index-grid button { padding: 10px 14px; }
+  .market-metrics { grid-template-columns: repeat(8,minmax(0,1fr)); }
+}
+.install-reminder {
+  margin-top: calc(-72px - var(--safe-b));
+  padding-bottom: calc(92px + var(--safe-b));
+}
+@media (max-height: 700px) and (max-width: 639px) {
+  .market-shell { gap: 6px; padding-top: 0; }
+  .market-index-grid button { padding-block: 4px; }
+  .market-tabs button { min-height: 40px; }
+  .market-stage { gap: 3px; }
+  .market-stage > div:first-child > div:first-child > div:last-child > span:last-child { font-size: 11px; }
+  .market-stamp { font-size: 10px; max-width: 94px; }
+  .market-index-grid button small { font-size: 10px; }
+  .market-shell .market-plot { height: clamp(138px, calc(100svh - 510px - var(--safe-b) - var(--safe-t)), 200px); }
+}

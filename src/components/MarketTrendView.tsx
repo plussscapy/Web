@@ -14,15 +14,15 @@ import { useMarketPolling } from "@/components/useMarketPolling";
 import type { LiveMarketPayload, MarketUpdate } from "@/lib/db/market-store";
 import {
   DEFAULT_BOARD_IDS,
+  DEFAULT_WATCHLIST_IDS,
   FEATURED_MARKET_BOARD_COUNT,
   MARKET_RANGES,
-  DESKTOP_FEATURED_MARKET_BOARD_COUNT,
   type MarketIndexData,
   type MarketRange,
   type TrendPoint,
 } from "@/lib/market-data";
 import { US_EXTENDED_ETFS, type UsExtendedMarket, type UsExtendedSymbol } from "@/lib/market-extended-contract";
-import { getMarketSessions, toMarketLocalPoints } from "@/lib/market-sessions";
+import { getMarketSessions, quoteStatus, toMarketLocalPoints, venueLabel, watchVenue } from "@/lib/market-sessions";
 type MarketSubTab = "overview" | "watchlist" | "jk" | "sectors";
 type UsExtendedBoardId = keyof typeof US_EXTENDED_ETFS;
 type UsExtendedSessionId = keyof UsExtendedMarket["sessions"];
@@ -62,35 +62,28 @@ const MARKET_SUB_TABS: {
   key: MarketSubTab;
   label: string;
   title: string;
-  subtitle: string;
 }[] = [
   {
     key: "overview",
     label: "大盘",
     title: "大盘走势",
-    subtitle: "追踪 A 股、港股与美股核心宽基指数及板块走势",
   },
   {
     key: "watchlist",
     label: "自选",
     title: "我的自选",
-    subtitle: "一站式追踪关注标的、ETF 与全球指数涨跌表现",
   },
   {
     key: "jk",
     label: "日韩",
     title: "日韩市场",
-    subtitle: "追踪韩国 KOSPI、KOSDAQ 与日本日经 225、TOPIX",
   },
   {
     key: "sectors",
     label: "板块",
     title: "指数与板块",
-    subtitle: "浏览全球主要市场指数、A 股行业板块及美股代表主题涨跌",
   },
 ];
-
-const DESKTOP_MARKET_QUERY = "(min-width: 1024px) and (hover: hover) and (pointer: fine)";
 
 function formatPrice(val: number): string {
   return val.toLocaleString("en-US", {
@@ -108,49 +101,10 @@ function formatSigned(val: number, suffix = ""): string {
   return `${sign}${val.toFixed(2)}${suffix}`;
 }
 
-function MiniSparkline({
-  points,
-  color,
-}: {
-  points: TrendPoint[];
-  color: string;
-}) {
-  if (!points.length) {
-    return <span className="w-[54px] h-[22px] shrink-0" aria-hidden="true" />;
-  }
-  const vals = points.map((p) => p.value);
-  const min = Math.min(...vals);
-  const max = Math.max(...vals);
-  const span = Math.max(max - min, 0.01);
-  const w = 54;
-  const h = 22;
-  const d = points
-    .map((p, i) => {
-      const x = points.length <= 1 ? 0 : (i / (points.length - 1)) * w;
-      const y = h - 2 - ((p.value - min) / span) * (h - 4);
-      return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
-
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" className="shrink-0">
-      <path
-        d={d}
-        fill="none"
-        stroke={color}
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPayload }) {
-  const { marketColor, resolvedTheme, marketBoardIds, setMarketBoardIds } = useAppState();
+  const { marketColor, resolvedTheme, marketBoardIds, setMarketBoardIds, marketWatchlistIds, hydrated } = useAppState();
   const [liveMarket, setLiveMarket] = useState(initialMarket);
   const snapshotRef = useRef(initialMarket.snapshot);
-  const [desktop, setDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<MarketSubTab>("overview");
   const [editorOpen, setEditorOpen] = useState(false);
   const [allFollowedOpen, setAllFollowedOpen] = useState(false);
@@ -165,6 +119,17 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
   const [extendedByBoard, setExtendedByBoard] = useState<
     Partial<Record<UsExtendedBoardId, ExtendedBoardEntry>>
   >({});
+  const [now, setNow] = useState("");
+  useEffect(() => {
+    const update = () => setNow(new Date().toISOString());
+    update();
+    const timer = setInterval(update, 30000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [seriesUpdate, setSeriesUpdate] = useState<{
     key: string;
@@ -204,18 +169,6 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
   const requestFullscreenFocus = useCallback((target: "enter" | "exit") => {
     focusRequestSeqRef.current += 1;
     setPendingFocus({ target, seq: focusRequestSeqRef.current });
-  }, []);
-
-  useEffect(() => {
-    const query = window.matchMedia(DESKTOP_MARKET_QUERY);
-    const update = () => setDesktop(query.matches);
-    update();
-    if (query.addEventListener) {
-      query.addEventListener("change", update);
-      return () => query.removeEventListener("change", update);
-    }
-    query.addListener(update);
-    return () => query.removeListener(update);
   }, []);
 
   // Track viewport geometry for native vs simulated landscape fullscreen
@@ -539,7 +492,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     [boardIds, allBoards]
   );
 
-  const featuredLimit = desktop ? DESKTOP_FEATURED_MARKET_BOARD_COUNT : FEATURED_MARKET_BOARD_COUNT;
+  const featuredLimit = FEATURED_MARKET_BOARD_COUNT;
   const featuredBoards = followedBoards.slice(0, featuredLimit);
 
   const quickShortcutBoards = useMemo(() => {
@@ -574,6 +527,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
 
   useMarketPolling<MarketUpdate>(makeMarketUrl, (data) => {
     snapshotRef.current = data.snapshot;
+    setNow(new Date().toISOString());
     setLiveMarket((previous) => ({
       ...data,
       boards: data.boards.map((board) => {
@@ -959,6 +913,20 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     [allBoards, boardIds],
   );
 
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (!restored.current) {
+        restored.current = true;
+        const last = localStorage.getItem("trendlens.market.last");
+        if (!location.search && last && boardIds.includes(last)) setSelectedId(last);
+      } else if (boardIds.includes(selectedId)) {
+        localStorage.setItem("trendlens.market.last", selectedId);
+      }
+    } catch { /* optional preference */ }
+  }, [hydrated, selectedId, boardIds]);
+
   const openedFromSearch = useRef(false);
   useEffect(() => {
     if (openedFromSearch.current) return;
@@ -982,13 +950,12 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     return () => window.cancelAnimationFrame(frame);
   }, [activeTab, activeIndex.id]);
 
+  function showTab(tab: MarketSubTab) {
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  }
   const activeTabMeta =
     MARKET_SUB_TABS.find((t) => t.key === activeTab) ?? MARKET_SUB_TABS[0];
-  const activeTabIdx = Math.max(
-    0,
-    MARKET_SUB_TABS.findIndex((t) => t.key === activeTab)
-  );
-
   const intradayButtonLabel =
     range === "1d" && activeSession && activeSession.id !== "all"
       ? activeSession.kind === "etf" && activeSession.etfSymbol
@@ -1006,6 +973,13 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     isExtendedSession && extendedSymbol
       ? `${extendedSymbol} 跟踪 ETF 美元报价 · ${activeTimeZoneLabel}`
       : marketSessions.timeZoneLabel;
+  const pendingQuotes = !liveMarket.updatedAt && !refreshFailed;
+  const watchIds = marketWatchlistIds.length ? marketWatchlistIds : DEFAULT_WATCHLIST_IDS;
+  const watch = watchIds.slice(0, 4).flatMap(id => liveMarket.watchlist.filter(item => item.id === id));
+  const sectors = allBoards.filter(b => b.category === "热门板块" && b.price > 0 && b.quoteMode !== "unavailable" && /^\d{4}-/.test(b.updatedAt));
+  const sectorDay = sectors.map(b => b.updatedAt.slice(0, 10)).sort().at(-1);
+  const leaders = sectors.filter(b => b.updatedAt.startsWith(sectorDay ?? ""))
+    .sort((a,b) => b.changePct - a.changePct).slice(0, 4);
   const quoteTime = activeIndex.updatedAt.replace(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}$/, "$1");
   const closeLabel = isExtendedSession ? "指数收盘" : "正式收盘";
   const closeSummary = officialClose ? (
@@ -1015,41 +989,10 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
   ) : <span>暂无已确认收盘价</span>;
 
   return (
-    <main className="app-shell pt-4 lg:pt-6 page-bottom-clearance flex flex-col gap-4 market-shell">
-      {/* Page Title & Top Sub-Tab Switcher (大盘 / 自选 / 日韩 / 板块) */}
-      <header className="anim-rise flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1
-            className="m-0 text-[23px] lg:text-[26px] font-bold tracking-[-0.02em]"
-            style={{ color: "var(--text)" }}
-          >
-            {activeTabMeta.title}
-          </h1>
-          <p className="m-0 mt-0.5 text-[12.5px]" style={{ color: "var(--muted)" }}>
-            {activeTabMeta.subtitle}
-          </p>
-        </div>
-
-        {/* Apple-Spring 4-Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="走势子栏目"
-          className="relative grid grid-cols-4 p-[3px] h-[38px] w-full sm:w-[296px] rounded-full shrink-0 border"
-          style={{
-            backgroundColor: "var(--subtle)",
-            borderColor: "var(--border)",
-          }}
-        >
-          <div
-            aria-hidden="true"
-            className="absolute top-[3px] left-[3px] bottom-[3px] rounded-full pointer-events-none shadow-sm"
-            style={{
-              width: "calc((100% - 6px) / 4)",
-              backgroundColor: "var(--surface)",
-              transform: `translate3d(${activeTabIdx * 100}%, 0, 0)`,
-              transition: "transform 420ms var(--ease-apple-spring)",
-            }}
-          />
+    <main className="app-shell market-shell page-bottom-clearance" data-market-tab={activeTab}>
+      <header>
+        <h1 className="sr-only">{activeTabMeta.title}</h1>
+        <div role="tablist" aria-label="走势子栏目" className="market-tabs">
           {MARKET_SUB_TABS.map((tab) => {
             const selected = activeTab === tab.key;
             return (
@@ -1058,10 +1001,10 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                onClick={() => setActiveTab(tab.key)}
-                className="relative z-10 h-[30px] rounded-full text-[13px] cursor-pointer transition-colors duration-200"
+                onClick={() => showTab(tab.key)}
+                className="text-[15px] cursor-pointer"
                 style={{
-                  color: selected ? "var(--text)" : "var(--muted)",
+                  color: selected ? "var(--brand)" : "var(--muted)",
                   fontWeight: selected ? 600 : 500,
                 }}
               >
@@ -1074,140 +1017,26 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
 
       {activeTab === "overview" ? (
         <>
-          <MacroOverview />
-          {/* Followed Boards Section Header + 全部关注 + 编辑 */}
-          <div className="anim-rise flex flex-col gap-2" style={{ animationDelay: "40ms" }}>
-            <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
-              <div className="flex items-center gap-2">
-                <span className="text-[13px] font-semibold" style={{ color: "var(--text-2)" }}>
-                  关注板块
-                </span>
-                <span
-                  className="text-[11.5px] font-medium tabular-nums"
-                  style={{ color: "var(--muted)" }}
-                >
-                  首页 {featuredBoards.length}/{featuredLimit} · 共 {followedBoards.length} 项
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setAllFollowedOpen(true)}
-                  className="h-7 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-transform active:scale-95"
-                  style={{
-                    backgroundColor: isOverflowSelected ? "var(--brand-soft)" : "var(--surface)",
-                    borderColor: isOverflowSelected ? "var(--brand)" : "var(--border)",
-                    color: isOverflowSelected ? "var(--brand)" : "var(--text-2)",
-                  }}
-                >
-                  <span>全部关注</span>
-                  <span
-                    className="px-1.5 py-0.2 rounded-full text-[10.5px] tabular-nums"
-                    style={{
-                      backgroundColor: isOverflowSelected ? "var(--surface)" : "var(--subtle)",
-                      color: isOverflowSelected ? "var(--brand)" : "var(--muted)",
-                    }}
-                  >
-                    {followedBoards.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setEditorOpen(true)}
-                  className="h-7 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer border transition-transform active:scale-95"
-                  style={{
-                    backgroundColor: "var(--surface)",
-                    borderColor: "var(--border)",
-                    color: "var(--brand)",
-                  }}
-                >
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
-                  <span>编辑</span>
-                </button>
-              </div>
+          <div className="market-featured">
+            <div className="market-tools">
+              <span>{refreshFailed ? "同步延迟 · 查看报价时间" : "关注指数"}</span>
+              <button onClick={() => setAllFollowedOpen(true)}>全部关注 {followedBoards.length} ›</button>
+              <button onClick={() => setEditorOpen(true)}>编辑</button>
             </div>
-
-            {/* Featured indices grid */}
-            <section
-              aria-label="核心宽基指数"
-              className={`grid gap-2.5 ${desktop ? "grid-cols-4" : "grid-cols-2"}`}
-            >
+            <section aria-label="核心宽基指数" className="market-index-grid">
               {featuredBoards.map((item) => {
                 const selected = item.id === activeIndex.id;
-                const up = item.change >= 0;
-                const itemHasQuote = item.quoteMode !== "unavailable" && item.price > 0;
-                const sparkHex = up ? bullHex : bearHex;
+                const ok = item.quoteMode !== "unavailable" && item.price > 0;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setTemporaryBoardId(null);
-                      setSelectedId(item.id);
-                    }}
-                    className="rounded-[14px] border p-3 text-left cursor-pointer transition-all duration-200 active:scale-[0.98]"
-                    style={{
-                      backgroundColor: selected ? "var(--brand-soft)" : "var(--surface)",
-                      borderColor: selected ? "var(--brand)" : "var(--border)",
-                      boxShadow: selected
-                        ? "0 4px 14px rgba(23, 78, 166, 0.08)"
-                        : "var(--shadow-card)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className="text-[13.5px] font-semibold truncate"
-                        style={{ color: "var(--text)" }}
-                      >
-                        {item.name}
-                      </span>
-                      <span
-                        className="text-[10.5px] px-1.5 py-0.5 rounded-full font-medium shrink-0"
-                        style={{
-                          backgroundColor: selected ? "var(--surface)" : "var(--subtle)",
-                          color: "var(--muted)",
-                        }}
-                      >
-                        {item.market}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 flex items-end justify-between gap-1.5">
-                      <div className="min-w-0">
-                        <div
-                          className="text-[16.5px] font-bold leading-tight"
-                          style={{ color: "var(--text)" }}
-                        >
-                          <RollingPrice
-                            value={itemHasQuote ? formatPrice(item.price) : "—"}
-                            identityKey={item.id}
-                          />
-                        </div>
-                        <div
-                          className="mt-0.5 text-[12px] font-semibold tabular-nums"
-                          style={{ color: itemHasQuote ? (up ? "var(--bull-fg)" : "var(--bear-fg)") : "var(--muted)" }}
-                        >
-                          {itemHasQuote ? formatSigned(item.changePct, "%") : "—"}
-                        </div>
-                      </div>
-                      <MiniSparkline points={item.series["1d"]} color={sparkHex} />
-                    </div>
+                  <button key={item.id} type="button" aria-pressed={selected} title={item.name + " · " + (item.quoteSource ?? "待更新")}
+                    onClick={() => { setTemporaryBoardId(null); setSelectedId(item.id); }}>
+                    <span><b>{item.name}</b><small>{pendingQuotes && !ok ? "加载中" : quoteStatus(item, now)}</small></span>
+                    <span><strong>{ok ? formatPrice(item.price) : "—"}</strong>
+                      <b style={{ color: !ok || !item.changePct ? "var(--muted)" : item.changePct > 0 ? "var(--bull-fg)" : "var(--bear-fg)" }}>
+                        {ok ? formatSigned(item.changePct, "%") : "—"}
+                      </b>
+                    </span>
+                    <small>{ok && item.updatedAt !== "—" ? venueLabel(item) + " " + item.updatedAt.slice(5,16) : pendingQuotes ? "正在获取行情" : "暂无报价时间"}</small>
                   </button>
                 );
               })}
@@ -1240,68 +1069,6 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                 </button>
               )}
             </section>
-
-            {/* Quick shortcut strip for key unfeatured real indices (e.g. S&P 500) + full index/sector catalog */}
-            {(quickShortcutBoards.length > 0 || allBoards.length > featuredBoards.length) && (
-              <div
-                aria-label="快捷查看市场指数"
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"
-              >
-                <span
-                  className="text-[11px] font-medium shrink-0 pr-0.5"
-                  style={{ color: "var(--muted)" }}
-                >
-                  快捷查看
-                </span>
-                {quickShortcutBoards.map((board) => {
-                  const isSelected = board.id === activeIndex.id;
-                  const shortcutHasQuote = board.quoteMode !== "unavailable" && board.price > 0;
-                  const shortcutUp = board.change >= 0;
-                  return (
-                    <button
-                      key={board.id}
-                      type="button"
-                      data-quick-board-id={board.id}
-                      aria-pressed={isSelected}
-                      onClick={() => handleOpenBoardChart(board.id)}
-                      className="h-7 px-2.5 rounded-full border inline-flex items-center gap-1.5 text-[11.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95"
-                      style={{
-                        backgroundColor: isSelected ? "var(--brand-soft)" : "var(--surface)",
-                        borderColor: isSelected ? "var(--brand)" : "var(--border)",
-                        color: isSelected ? "var(--brand)" : "var(--text-2)",
-                      }}
-                    >
-                      <span>{board.shortName}</span>
-                      <span
-                        className="tabular-nums text-[11px]"
-                        style={{
-                          color: shortcutHasQuote
-                            ? shortcutUp
-                              ? "var(--bull-fg)"
-                              : "var(--bear-fg)"
-                            : "var(--muted)",
-                        }}
-                      >
-                        {shortcutHasQuote ? formatSigned(board.changePct, "%") : "—"}
-                      </span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("sectors")}
-                  className="h-7 px-2.5 rounded-full border inline-flex items-center gap-1 text-[11.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95"
-                  style={{
-                    backgroundColor: "var(--subtle)",
-                    borderColor: "var(--border)",
-                    color: "var(--brand)",
-                  }}
-                >
-                  <span>全部指数与板块</span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              </div>
-            )}
 
             {/* Anchor for scrolling directly to active chart when jumping from 板块 / 自选 */}
             <div ref={trendAnchorRef} className="masthead-scroll-anchor space-y-2">
@@ -1372,7 +1139,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
           {/* Main Interactive Trend Card (omit anim-rise transform while fullscreen so fixed covers viewport) */}
           <section
             aria-label="指数走势详情"
-            className={`${isFullscreen ? "" : "anim-rise"} rounded-[16px] border p-4 md:p-5 space-y-4`}
+            className={`${isFullscreen ? "" : "anim-rise"} market-chart-panel`}
             style={{
               animationDelay: isFullscreen ? undefined : "90ms",
               backgroundColor: "var(--surface)",
@@ -1393,7 +1160,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                 className={
                   isFullscreen
                     ? "flex flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain"
-                    : "space-y-3.5"
+                    : "market-stage"
                 }
                 style={fullscreenInnerStyle}
               >
@@ -1508,10 +1275,10 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                   </div>
                 ) : (
                   <div
-                    className="text-right text-[11.5px] tabular-nums shrink-0"
+                    className="market-stamp text-right text-[11.5px] tabular-nums shrink-0"
                     style={{ color: "var(--muted)" }}
                   >
-                    <div title={activeIndex.quoteSource}>{marketSessions.timeZoneLabel} · 更新</div>
+                    <div title={activeIndex.quoteSource}>{marketSessions.timeZoneLabel} · {pendingQuotes && !hasQuote ? "加载中" : quoteStatus(activeIndex, now)}</div>
                     <div className="mt-0.5 font-medium" style={{ color: "var(--text-2)" }}>
                       {quoteTime}
                     </div>
@@ -1520,7 +1287,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
               </div>
 
               {/* Range Bar with Intraday Session Switcher Menu */}
-              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="market-periods flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div
                   className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"
                   role="group"
@@ -1827,7 +1594,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                     type="button"
                     onClick={() => void enterFullscreen()}
                     aria-label="全屏查看走势图"
-                    className="min-h-11 px-3 rounded-lg border inline-flex items-center gap-1.5 text-[12px] font-semibold shrink-0 cursor-pointer transition-colors hover:opacity-85 active:scale-95"
+                    className="min-h-11 px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[12px] font-semibold shrink-0 cursor-pointer transition-colors hover:opacity-85 active:scale-95"
                     style={{
                       backgroundColor: "var(--bg)",
                       borderColor: "var(--border)",
@@ -1966,6 +1733,9 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                 </div>
               )}
 
+              {range === "1d" && first?.time && first.time.slice(0, 10) !== activeIndex.updatedAt.slice(0, 10) && (
+                <small className="text-[var(--muted)]">分时数据 · {chartTimeZoneLabel} {first.time.slice(0,10)}</small>
+              )}
               <MarketPriceChart
                 key={`${activeIndex.id}-${range}-${chartInstrumentKey}`}
                 name={chartName}
@@ -2004,7 +1774,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                 以下为 {activeIndex.name}（{activeIndex.code}）现货指数常规盘指标
               </p>
             )}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+            <div className="market-metrics">
               {[
                 { label: "今开", value: activeIndex.open > 0 ? formatPrice(activeIndex.open) : "—" },
                 { label: "昨收", value: activeIndex.prevClose > 0 ? formatPrice(activeIndex.prevClose) : "—" },
@@ -2017,7 +1787,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
               ].map((stat) => (
                 <div
                   key={stat.label}
-                  className="rounded-[12px] px-3 py-2.5 border"
+                  className="min-w-0"
                   style={{
                     backgroundColor: "var(--bg)",
                     borderColor: "var(--border)",
@@ -2027,7 +1797,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
                     {stat.label}
                   </div>
                   <div
-                    className="mt-0.5 text-[13.5px] font-semibold tabular-nums truncate"
+                    className="mt-0.5 text-xs font-semibold tabular-nums break-words"
                     style={{ color: "var(--text)" }}
                   >
                     {stat.value}
@@ -2037,7 +1807,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
             </div>
           </section>
 
-          {breadthTotal > 0 && (
+          {breadthTotal > 0 && activeIndex.breadth.updatedAt ? (
           <section
             aria-label="盘面宽度与热点"
             className="anim-rise rounded-[16px] border p-4 md:p-5 space-y-3"
@@ -2057,6 +1827,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
               </span>
             </div>
 
+            <p className="text-xs text-[var(--muted)]">东方财富 · 北京时间 {activeIndex.breadth.updatedAt.slice(0,16)}</p>
             {/* Proportional Breadth Bar */}
             <div className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5">
               <div
@@ -2089,7 +1860,96 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
             </div>
 
           </section>
+          ) : (
+            <p className="px-2 text-xs text-[var(--muted)]">{activeIndex.breadth.title} · 暂无可核实的涨跌家数</p>
           )}
+          <section className="market-summary">
+            <button className="market-heading" onClick={() => showTab("sectors")}>
+              <strong>热门板块</strong><span>{sectorDay}　全部板块 ›</span>
+            </button>
+            <div className="market-leaders">
+              {leaders.map(b => (
+                <button key={b.id} onClick={() => handleOpenBoardChart(b.id, { scrollToChart:true })}>
+                  <span>{b.name}<small>{quoteStatus(b, now)} · {b.updatedAt.slice(11,16)}</small></span>
+                  <b style={{color:b.changePct > 0 ? "var(--bull-fg)" : b.changePct < 0 ? "var(--bear-fg)" : "var(--muted)"}}>{formatSigned(b.changePct,"%")}</b>
+                </button>
+              ))}
+            </div>
+            {!leaders.length && <p className="text-xs text-[var(--muted)]">暂无带交易日期的板块行情</p>}
+            <button className="market-heading" onClick={() => showTab("watchlist")}>
+              <strong>我的自选</strong><span>全部自选 ›</span>
+            </button>
+            {watch.map(item => (
+              <div className="market-watch" key={item.id}>
+                <span>{item.name}<small>{item.code} · {item.updatedAt ? venueLabel(watchVenue(item)).slice(0,2) + " " + item.updatedAt.slice(5,16) : "暂无报价时间"}</small></span>
+                <b>{item.price > 0 ? item.price.toFixed(item.decimals) : "—"}</b>
+                <b style={{color:item.price <= 0 || !item.changePct ? "var(--muted)" : item.changePct > 0 ? "var(--bull-fg)" : "var(--bear-fg)"}}>{item.price > 0 ? formatSigned(item.changePct,"%") : "—"}</b>
+              </div>
+            ))}
+          </section>
+          <MacroOverview />
+            {/* Quick shortcut strip for key unfeatured real indices (e.g. S&P 500) + full index/sector catalog */}
+            {(quickShortcutBoards.length > 0 || allBoards.length > featuredBoards.length) && (
+              <div
+                aria-label="快捷查看市场指数"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"
+              >
+                <span
+                  className="text-[11px] font-medium shrink-0 pr-0.5"
+                  style={{ color: "var(--muted)" }}
+                >
+                  快捷查看
+                </span>
+                {quickShortcutBoards.map((board) => {
+                  const isSelected = board.id === activeIndex.id;
+                  const shortcutHasQuote = board.quoteMode !== "unavailable" && board.price > 0;
+                  const shortcutUp = board.change >= 0;
+                  return (
+                    <button
+                      key={board.id}
+                      type="button"
+                      data-quick-board-id={board.id}
+                      aria-pressed={isSelected}
+                      onClick={() => handleOpenBoardChart(board.id, { scrollToChart: true })}
+                      className="min-h-11 px-2.5 rounded-full border inline-flex items-center gap-1.5 text-[11.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95"
+                      style={{
+                        backgroundColor: isSelected ? "var(--brand-soft)" : "var(--surface)",
+                        borderColor: isSelected ? "var(--brand)" : "var(--border)",
+                        color: isSelected ? "var(--brand)" : "var(--text-2)",
+                      }}
+                    >
+                      <span>{board.shortName}</span>
+                      <span
+                        className="tabular-nums text-[11px]"
+                        style={{
+                          color: shortcutHasQuote
+                            ? shortcutUp
+                              ? "var(--bull-fg)"
+                              : "var(--bear-fg)"
+                            : "var(--muted)",
+                        }}
+                      >
+                        {shortcutHasQuote ? formatSigned(board.changePct, "%") : "—"}
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("sectors")}
+                  className="min-h-11 px-2.5 rounded-full border inline-flex items-center gap-1 text-[11.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95"
+                  style={{
+                    backgroundColor: "var(--subtle)",
+                    borderColor: "var(--border)",
+                    color: "var(--brand)",
+                  }}
+                >
+                  <span>全部指数与板块</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            )}
+
         </>
       ) : activeTab === "watchlist" ? (
         <WatchlistTabView

@@ -43,6 +43,14 @@ CREATE INDEX IF NOT EXISTS idx_articles_published_at ON articles(published_at DE
 CREATE INDEX IF NOT EXISTS idx_articles_channel_published ON articles(channel, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_source_id ON articles(source_id);
 
+-- Match the crawler's two-day window including timestamps with offsets.
+CREATE INDEX IF NOT EXISTS idx_articles_editorial_time
+ON articles(julianday(published_at));
+
+-- Only the current lead and secondary stories need to be reset each run.
+CREATE INDEX IF NOT EXISTS idx_articles_active_focus
+ON articles(id) WHERE is_lead <> 0 OR is_secondary_focus <> 0;
+
 CREATE TABLE IF NOT EXISTS user_profiles (
   user_id TEXT PRIMARY KEY,
   user_name TEXT NOT NULL DEFAULT '读者',
@@ -220,4 +228,17 @@ CREATE TRIGGER IF NOT EXISTS bookmark_count_delete AFTER DELETE ON user_bookmark
 BEGIN
   UPDATE articles SET bookmark_count = (SELECT COUNT(*) FROM user_bookmarks WHERE article_id = OLD.article_id)
   WHERE id = OLD.article_id;
+END;
+
+CREATE TABLE IF NOT EXISTS user_ledgers (
+  user_id TEXT PRIMARY KEY NOT NULL,
+  revision INTEGER NOT NULL,
+  book TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS ledger_account_removed
+AFTER DELETE ON user_identities
+WHEN NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = OLD.user_id)
+BEGIN
+  DELETE FROM user_ledgers WHERE user_id = OLD.user_id;
 END;

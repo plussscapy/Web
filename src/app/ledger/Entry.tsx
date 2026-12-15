@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { currencyFor, validSymbol, type Instrument } from "@/lib/instruments";
+import { currencyFor, holdingCandidates, resolveHolding, type Instrument } from "@/lib/instruments";
 import { isHolding, type Holding } from "@/lib/ledger";
 import s from "./ledger.module.css";
 
@@ -17,12 +17,10 @@ export function Entry({
   editor: Editor;
   holdings: Holding[];
   close: () => void;
-  save: (next: Holding[]) => boolean;
+  save: (next: Holding[]) => Promise<string>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState(editor.target);
-  const current = holdings.find((h) => h.symbol === target?.symbol);
-  const [manualMode, setManualMode] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Instrument[]>([]);
   const [info, setInfo] = useState("");
@@ -30,15 +28,17 @@ export function Entry({
   const [recognized, setRecognized] = useState("");
   const [suggestion, setSuggestion] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const resolved = target ?? resolveHolding(query, results);
+  const current = holdings.find(h => h.symbol === resolved?.symbol);
   const [units, setUnits] = useState(current ? String(current.units) : "");
-  const [cost, setCost] = useState(current ? String(current.cost) : "");
   const [remove, setRemove] = useState(false);
   const worker = useRef<import("tesseract.js").Worker | null>(null);
   const closingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
 
   const requestClose = () => {
-    if (closingRef.current) return;
+    if (closingRef.current || saving) return;
     closingRef.current = true;
     const el = dialog.current;
     if (el?.open) el.close();
@@ -57,10 +57,25 @@ export function Entry({
 
   useEffect(() => {
     const el = dialog.current!;
+    const viewport = window.visualViewport;
+    function fit() {
+      const height = viewport?.height ?? window.innerHeight;
+      const bottom = Math.max(0, window.innerHeight - height - (viewport?.offsetTop ?? 0));
+      el.style.setProperty("--visible", height + "px");
+      el.style.setProperty("--keyboard", bottom + "px");
+      el.dataset.compact = String(height < 550);
+    }
+    fit();
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    window.addEventListener("resize", fit);
     el.showModal();
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+      window.removeEventListener("resize", fit);
       if (closeTimerRef.current) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -73,7 +88,7 @@ export function Entry({
   }, []);
   useEffect(() => {
     setResults([]);
-    if (!query.trim() || target || manualMode) {
+    if (!query.trim() || target) {
       setInfo("");
       return;
     }
@@ -86,7 +101,7 @@ export function Entry({
         });
         const data: { items: Instrument[]; unavailable: string[] } = await res.json();
         if (controller.signal.aborted) return;
-        const matches = data.items.filter((i) => i.symbol);
+        const matches = holdingCandidates(query, data.items);
         setResults(matches);
         setInfo(
           data.unavailable.length
@@ -96,23 +111,24 @@ export function Entry({
               : "未找到标的，请换个名称或代码",
         );
       } catch {
-        if (!controller.signal.aborted) setInfo("检索失败，请稍后重试");
+        if (!controller.signal.aborted) {
+          setResults(holdingCandidates(query, []));
+          setInfo("检索失败，可带市场前缀录入，如 fund000043");
+        }
       }
     }, 300);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, target, manualMode]);
+  }, [query, target]);
 
   async function recognize(file: File) {
     setError("");
     setRecognized("");
     setSuggestion("");
-    setManualMode(false);
     setTarget(undefined);
     setUnits("");
-    setCost("");
     setQuery("");
     if (file.size > 12_000_000) {
       setError("请使用小于 12 MB 的截图");
@@ -143,7 +159,6 @@ export function Entry({
       const code = compact.match(/(?:^|[^\d.])(\d{5,6})(?![\d.])/m)?.[1];
       const read = (pattern: RegExp) => compact.match(pattern)?.[1] ?? "";
       setUnits(read(/(?:持有份额|持仓数量|股数|份额|数量)[:：]?([\d.]+)/));
-      setCost(read(/(?:单位成本|成本价|持仓成本价|平均成本)[:：]?([\d.]+)/));
       // The user must explicitly run a lookup before a recognized symbol leaves the device.
       if (code) setSuggestion(code);
     } catch {
@@ -155,9 +170,6 @@ export function Entry({
     }
   }
 
-  const manual = query
-    .trim()
-    .replace(/^(sh|sz|bj|hk|us|fund)(.*)$/i, (_, prefix, code) => prefix.toLowerCase() + code.toUpperCase());
   return (
     <dialog
       ref={dialog}
@@ -206,7 +218,7 @@ export function Entry({
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"
-              disabled={busy}
+              disabled={busy || saving}
               className="absolute inset-0 w-full opacity-0 cursor-pointer"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -224,14 +236,13 @@ export function Entry({
                   className={s.secondary + " " + s.lookup}
                   onClick={() => {
                     setTarget(undefined);
-                    setManualMode(false);
                     setQuery(suggestion);
                   }}
                 >
                   查询代码 {suggestion}
                 </button>
               )}
-              <p className={s.muted}>请逐项核对名称、份额和单位成本，确认后再保存。</p>
+              <p className={s.muted}>请逐项核对名称、份额，确认后再保存。</p>
             </div>
           )}
         </div>
@@ -240,55 +251,33 @@ export function Entry({
         <div className={s.fieldGroup}>
           <div className={s.fieldHeader}>
             <label htmlFor="instrument" className={s.fieldLabel}>
-              {manualMode ? "市场前缀及代码" : "股票、ETF 或基金"}
+              股票、ETF 或基金
             </label>
-            <button
-              type="button"
-              className={s.inlineLink}
-              onClick={() => {
-                setQuery("");
-                setManualMode(!manualMode);
-              }}
-            >
-              {manualMode ? "返回搜索" : "直接输代码"}
-            </button>
           </div>
           <input
             id="instrument"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="next"
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                dialog.current?.querySelector<HTMLInputElement>("#units")?.focus();
+              }
+            }}
+            onChange={(e) => { setResults([]); setError(""); setQuery(e.target.value); }}
             maxLength={80}
-            placeholder={manualMode ? "例如 sh510300" : "输入名称或代码"}
+            placeholder="输入名称或代码，如 000043"
           />
           {info && (
             <small role="status" className={s.statusHint}>
               {info}
             </small>
           )}
-          {manualMode && (
-            <div className={s.manualHint}>
-              <small>示例： sh510300、sz000001、bj920001、hk00700、usAAPL 或 fund110022。</small>
-              {validSymbol.test(manual) && (
-                <button
-                  type="button"
-                  className={s.inlineLink}
-                  onClick={() => {
-                    const existing = holdings.find((h) => h.symbol === manual);
-                    setTarget(existing ?? { symbol: manual, name: manual });
-                    setError("");
-                    setRemove(false);
-                    if (existing) {
-                      setUnits(String(existing.units));
-                      setCost(String(existing.cost));
-                    }
-                  }}
-                >
-                  按代码录入 {manual}
-                </button>
-              )}
-            </div>
-          )}
-          {results.length > 0 && (
+          {resolved && <small role="status" className={s.statusHint}>{resolved.name} · {resolved.symbol}{current ? " · 已持有 " + current.units + "，保存将更新份额" : ""}</small>}
+          {!resolved && results.length > 0 && (
             <div className={`${s.results} anim-fade-soft`}>
               {results.map((i) => (
                 <button
@@ -297,11 +286,11 @@ export function Entry({
                   onClick={() => {
                     const existing = holdings.find((h) => h.symbol === i.symbol);
                     setTarget({ symbol: i.symbol!, name: i.name });
+                    dialog.current?.querySelector<HTMLInputElement>("#units")?.focus();
                     setError("");
                     setRemove(false);
                     if (existing) {
                       setUnits(String(existing.units));
-                      setCost(String(existing.cost));
                     }
                   }}
                 >
@@ -330,7 +319,6 @@ export function Entry({
             onClick={() => {
               setTarget(undefined);
               setUnits("");
-              setCost("");
               setRemove(false);
             }}
           >
@@ -340,17 +328,17 @@ export function Entry({
       )}
       <form
         className={s.entryForm}
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (!target) return;
-          const item = { ...target, units: Number(units), cost: Number(cost) };
-          if (!units.trim() || !cost.trim() || !isHolding(item)) {
-            setError("请核对份额和单位成本");
-            return;
-          }
-          if (save(current ? holdings.map((h) => (h === current ? item : h)) : [item, ...holdings]))
-            requestClose();
-          else setError("本机存储不可用，未能保存。");
+          if (busy || saving) return;
+          if (!resolved) return setError("请先选择匹配的股票、ETF 或基金");
+          const item = { symbol: resolved.symbol, name: resolved.name, units: Number(units) };
+          if (!isHolding(item)) return setError("请填写大于 0 的有效份额");
+          setSaving(true);
+          const message = await save(current ? holdings.map(h => h === current ? item : h) : [item, ...holdings]);
+          setSaving(false);
+          if (!message) requestClose();
+          else setError(message);
         }}
       >
         <div className={s.fieldGroup}>
@@ -367,22 +355,6 @@ export function Entry({
             placeholder="例如 1000"
             value={units}
             onChange={(e) => setUnits(e.target.value)}
-          />
-        </div>
-        <div className={s.fieldGroup}>
-          <label htmlFor="cost" className={s.fieldLabel}>
-            单位成本{target ? " · " + currencyFor(target.symbol) : ""}
-          </label>
-          <input
-            id="cost"
-            type="number"
-            required
-            step="any"
-            min="0"
-            inputMode="decimal"
-            placeholder="每份或每股成本"
-            value={cost}
-            onChange={(e) => setCost(e.target.value)}
           />
         </div>
         {error && (
@@ -411,30 +383,28 @@ export function Entry({
           </button>
           <button
             className={s.primary}
-            disabled={
-              !target ||
-              busy ||
-              !units.trim() ||
-              !cost.trim() ||
-              !isHolding({ ...target, units: Number(units), cost: Number(cost) })
-            }
+            disabled={busy || saving || !resolved || !isHolding({ ...resolved, units: Number(units) })}
           >
-            {current ? "更新持仓" : "确认添加"}
+            {saving ? "保存中…" : current ? "更新持仓" : "确认添加"}
           </button>
         </div>
       </form>
-      {current && (
+      {current && target && (
         <button
           type="button"
           className={`${s.link} ${s.deleteButton}`}
           style={{ color: "var(--danger)" }}
-          onClick={() => {
+          disabled={busy || saving}
+          onClick={async () => {
             if (!remove) {
               setRemove(true);
               return;
             }
-            if (save(holdings.filter((h) => h !== current))) requestClose();
-            else setError("本机存储不可用，未能删除。");
+            setSaving(true);
+            const message = await save(holdings.filter(h => h !== current));
+            setSaving(false);
+            if (!message) requestClose();
+            else setError(message);
           }}
         >
           {remove ? "再次点击确认删除该持仓" : "删除持仓"}

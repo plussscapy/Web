@@ -36,6 +36,7 @@ export interface MarketIndexData {
   peTtm: string;
   updatedAt: string;
   breadth: {
+    updatedAt?: string;
     title: string;
     up: number;
     flat: number;
@@ -78,7 +79,6 @@ export interface WatchlistItem {
 }
 
 export const FEATURED_MARKET_BOARD_COUNT = 4;
-export const DESKTOP_FEATURED_MARKET_BOARD_COUNT = 8;
 
 export const DEFAULT_BOARD_IDS: string[] = [
   "sse",

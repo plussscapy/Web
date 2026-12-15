@@ -1,4 +1,4 @@
-import type { MarketIndexData, TrendPoint } from "./market-data";
+import type { MarketIndexData, TrendPoint, WatchlistItem } from "./market-data";
 
 type MarketId = "mainland" | "hong-kong" | "us" | "japan" | "korea";
 
@@ -84,6 +84,16 @@ function marketId(board: BoardVenue): MarketId {
 
 function scheduleFor(board: BoardVenue): MarketSchedule {
   return SCHEDULES[marketId(board)];
+}
+
+export function watchVenue(item: WatchlistItem): BoardVenue {
+  const id = item.id.replace(/^idx-/, "");
+  const market = item.group === "美股" ? "美股" : item.marketTag === "HK" ? "港股" : "A股";
+  return { id, market };
+}
+
+export function venueLabel(board: BoardVenue) {
+  return scheduleFor(board).timeZoneLabel;
 }
 
 function displayWindows(windows: Segment["windows"]): string {
@@ -199,4 +209,28 @@ export function confirmedOfficialClose(
     price: completed.value,
     source: completed.provider === "ths" ? "同花顺" : completed.provider === "tencent" ? "腾讯财经" : completed.provider === "yahoo" ? "Yahoo Finance" : completed.provider === "eastmoney" ? "东方财富" : "来源未标注",
   };
+}
+
+// Quote timestamps are exchange-local. Poll success alone does not imply a fresh quote.
+export function quoteStatus(board: BoardVenue & Pick<MarketIndexData, "updatedAt" | "price" | "quoteMode">, now: string) {
+  if (board.quoteMode === "unavailable" || !(board.price > 0)) return "暂无报价";
+  const stamp = board.updatedAt.slice(0, 16);
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(stamp)) return "时间未知";
+  if (!now || board.quoteMode === "snapshot") return "快照";
+  const local = marketLocalTime(board, now);
+  const date = stamp.slice(0, 10);
+  const clock = stamp.slice(11);
+  const schedule = scheduleFor(board);
+  if (stamp > local) return "时间待核";
+  if (date !== local.slice(0, 10)) return "历史";
+  if (clock >= schedule.close) return "已收盘";
+  const current = local.slice(11);
+  if (current >= schedule.close) return "收盘待更新";
+  if (!schedule.segments.some(s => inWindow(current, s.windows))) {
+    return current < schedule.segments[0].windows[0][0] ? "盘前" : "休市";
+  }
+  const minute = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+  const lag = minute(current) - minute(clock);
+  if (lag > 2) return lag >= 60 ? "延迟超1小时" : "延迟" + lag + "分";
+  return "交易中";
 }

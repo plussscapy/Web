@@ -23,6 +23,31 @@ assert.equal(count(), 0);
 const plan = db.prepare("EXPLAIN QUERY PLAN SELECT id FROM articles ORDER BY is_lead DESC, is_secondary_focus DESC, julianday(published_at) DESC, id DESC LIMIT 120").all();
 assert.match(JSON.stringify(plan), /idx_articles_feed_order/);
 
+// Test the crawler's actual queries against both fresh and upgraded databases.
+const editorialBuild = await build({
+  entryPoints: ["crawler/src/editorial.ts"], bundle: true, write: false, platform: "node", format: "esm",
+});
+const { editorialCandidatesSql, editorialFocusUpdates } = await import(
+  "data:text/javascript;base64," + Buffer.from(editorialBuild.outputFiles[0].contents).toString("base64")
+);
+const resetSql = editorialFocusUpdates([])[0].sql;
+function checkEditorialPlans() {
+  const explain = sql => db.prepare("EXPLAIN QUERY PLAN " + sql).all().map(row => row.detail).join(" ");
+  assert.match(explain(editorialCandidatesSql), /SEARCH a USING INDEX idx_articles_editorial_time/);
+  assert.match(explain(resetSql), /idx_articles_active_focus/);
+}
+checkEditorialPlans();
+db.exec("DROP INDEX idx_articles_editorial_time; DROP INDEX idx_articles_active_focus;");
+db.exec("UPDATE articles SET is_secondary_focus=4, published_at=datetime('now') WHERE id='test'");
+const candidates = db.prepare(editorialCandidatesSql).all();
+const editorialMigration = read("db/migrations/0009_editorial_indexes.sql");
+db.exec(editorialMigration);
+db.exec(editorialMigration);
+checkEditorialPlans();
+assert.deepEqual(db.prepare(editorialCandidatesSql).all(), candidates);
+assert.equal(db.prepare(resetSql).run().changes, 1);
+assert.equal(db.prepare(resetSql).run().changes, 0);
+
 // Exercise the production store with a local D1-compatible binding.
 globalThis.readerTestDb = {
   prepare: sql => ({bind: (...args) => () => ({results: db.prepare(sql).all(...args), success:true})}),

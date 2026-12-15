@@ -83,7 +83,9 @@ export async function GET() {
     flows(),
   ]);
   const readings = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
-  const partial = readings.length !== 5;
+  const expected = ["COMEX 黄金期货", "美元兑离岸人民币", "中国10年期国债收益率", "美国10年期国债收益率", "沪深主力净流入"];
+  const missing = expected.filter(name => !readings.some(r => r.name === name));
+  const partial = missing.length > 0;
   if (results[3].status === "rejected" || !results[3].value.length) {
     readings.push({
       name: "沪深主力净流入",
@@ -94,7 +96,7 @@ export async function GET() {
     });
   }
   return Response.json(
-    { readings, valuations, partial },
-    { headers: { "Cache-Control": "public, max-age=60, s-maxage=300" } },
+    { readings, valuations, partial, missing },
+    { headers: { "Cache-Control": partial ? "no-store" : "public, max-age=60, s-maxage=300" } },
   );
 }

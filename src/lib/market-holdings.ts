@@ -1,34 +1,10 @@
+import { fetchFundDisclosure, type Disclosure, type Holding, type Venue, type YahooInstrument } from "./fund-disclosure";
 import { cleanMinutes, validVolume } from "../../crawler/src/market-volume";
 import { BROWSER_UA, YAHOO_HEADERS, WATCHLIST_TENCENT_MAP, fetchEastmoneyTrends, fetchTencentBatch, fetchTencentTrend, marketTimeFormatter } from "../../crawler/src/market-sources";
 import { refreshMarketSnapshot } from "@/lib/market-refresh";
 import { ALL_WATCHLIST_CATALOG, type TrendPoint } from "@/lib/market-data";
 import { UPSTREAM_TIMEOUT_MS, tencentMarketQuote, type MarketQuote } from "@/lib/market-quotes";
 import { filterBoardIntraday } from "@/lib/market-sessions";
-
-type Venue = "cn" | "hk" | "us";
-interface YahooInstrument {
-  symbol: string;
-  timeZone: string;
-  timeZoneLabel: string;
-}
-
-interface Holding {
-  id: string;
-  code: string;
-  name: string;
-  weight?: number;
-  venue?: Venue;
-  secid?: string;
-  symbol?: string;
-  yahoo?: YahooInstrument;
-}
-
-interface Disclosure {
-  date: string;
-  source: string;
-  holdings: Holding[];
-  sourceUrl?: string;
-}
 
 export interface InstrumentTrend {
   points: TrendPoint[];
@@ -41,35 +17,8 @@ export interface EtfHoldingsResult extends Disclosure {
   trendId?: string;
 }
 
-interface FundStock {
-  GPDM?: string;
-  GPJC?: string;
-  TEXCH?: string;
-  NEWTEXCH?: string;
-  JZBL?: string;
-}
-
 export function isEtfCode(code: string): boolean {
   return ALL_WATCHLIST_CATALOG.some((item) => item.id === `etf-${code}`);
-}
-
-function parseHolding(stock: FundStock): Holding[] {
-  const code = stock.GPDM?.trim();
-  const name = stock.GPJC?.trim();
-  if (!code || !name) return [];
-  const market = stock.NEWTEXCH;
-  const pct = stock.JZBL?.trim() ? Number(stock.JZBL) : NaN;
-  const holding = { id: `${market || stock.TEXCH || "unknown"}:${code}`, code, name, weight: Number.isFinite(pct) ? pct : undefined };
-  if ((market === "0" || market === "1") && /^\d{6}$/.test(code)) {
-    return [{ ...holding, venue: "cn", secid: `${market}.${code}`, symbol: (market === "1" ? "sh" : "sz") + code }];
-  }
-  if (market === "116" && /^\d{5}$/.test(code)) {
-    return [{ ...holding, venue: "hk", secid: `116.${code}`, symbol: "hk" + code }];
-  }
-  if ((market === "105" || market === "106" || market === "107") && /^[A-Z][A-Z0-9.-]{0,10}$/.test(code)) {
-    return [{ ...holding, venue: "us", secid: `${market}.${code}`, symbol: "us" + code }];
-  }
-  return [holding];
 }
 
 const APAC_HOLDINGS_URL = "https://stockanalysis.com/quote/sgx/LCU/holdings/";
@@ -114,25 +63,6 @@ async function fetchApacHoldings(): Promise<Disclosure | undefined> {
     source: "标的 ETF（SGX:LCU）穿透持仓 · Stock Analysis / Finnhub",
     sourceUrl: APAC_HOLDINGS_URL,
     holdings,
-  };
-}
-
-async function fetchDisclosure(code: string): Promise<Disclosure | undefined> {
-  if (code === "159687") return fetchApacHoldings();
-  const response = await fetch(`https://fundmobapi.eastmoney.com/FundMNewApi/FundMNInverstPosition?FCODE=${code}&deviceid=Wap&plat=WAP&product=EFund&version=2.0.0`, {
-    headers: { "User-Agent": BROWSER_UA }, cache: "no-store", signal: AbortSignal.timeout(2_500),
-  });
-  if (!response.ok) return;
-  const json = (await response.json()) as {
-    Success?: boolean;
-    Expansion?: string;
-    Datas?: { fundStocks?: FundStock[] };
-  };
-  const date = json.Expansion;
-  if (!json.Success || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(json.Datas?.fundStocks)) return;
-  return {
-    date, source: "天天基金",
-    holdings: json.Datas.fundStocks.flatMap(parseHolding).slice(0, 10),
   };
 }
 
@@ -210,7 +140,7 @@ export async function loadWatchlistInstrument(id: string): Promise<InstrumentTre
 
 export async function loadEtfHoldings(code: string, holdingId: string | null): Promise<EtfHoldingsResult | null> {
   const { data } = await refreshMarketSnapshot(`market_etf_disclosure_v2:${code}`, async (previous?: Disclosure) => {
-    const disclosure = await fetchDisclosure(code);
+    const disclosure = await (code === "159687" ? fetchApacHoldings() : fetchFundDisclosure(code));
     return disclosure && disclosure.date >= (previous?.date ?? "") ? disclosure : undefined;
   }, 3_600_000);
   if (!data) return null;

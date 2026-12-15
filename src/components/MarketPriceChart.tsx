@@ -55,6 +55,7 @@ const volumeFormat = new Intl.NumberFormat("zh-CN", {
 
 type TrendLabels = NonNullable<ReturnType<typeof trendWindow>> & {
   height: number;
+  ticks: { y: number; price: number }[];
 };
 
 function TrendExtreme({ value, base, high }: { value: number; base: number; high: boolean }) {
@@ -375,7 +376,17 @@ export function MarketPriceChart({
         const visible = scale.getVisibleLogicalRange();
         const windowData = visible && trendWindow(state.rows, visible.from, visible.to);
         const height = state.chart.paneSize(0).height;
-        setLabels(windowData && { ...windowData, height });
+        const fractions = height < 175 ? [0.1, 0.5, 0.9] : [0.08, 0.29, 0.5, 0.71, 0.92];
+        const ticks = fractions.flatMap(fraction => {
+          if (fraction === 0.5 && validClose && range === "1d") {
+            const closeY = state.price.priceToCoordinate(validClose);
+            if (closeY != null) return [{ y: Number(closeY), price: validClose }];
+          }
+          const y = Math.round((height - 1) * fraction);
+          const price = state.price.coordinateToPrice(y);
+          return price == null || !Number.isFinite(price) ? [] : [{ y, price: Number(price) }];
+        });
+        setLabels(windowData && { ...windowData, height, ticks });
       });
     };
     const pane = state.chart.panes()[0].getHTMLElement();
@@ -388,7 +399,7 @@ export function MarketPriceChart({
       scale.unsubscribeVisibleLogicalRangeChange(refresh);
       cancelAnimationFrame(frame);
     };
-  }, [dark, downColor, hasData, hasVolume, intraday, range, rows, upColor]);
+  }, [dark, downColor, hasData, hasVolume, intraday, range, rows, upColor, validClose, compactTime, singlePoint]);
 
   // Keep Lightweight Charts synced with container geometry on fullscreen / rotation changes
   useEffect(() => {
@@ -718,6 +729,7 @@ export function MarketPriceChart({
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--muted)]">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {!compactTime && <span>{activePoint.time ?? activePoint.label}</span>}
+          {compactTime && intraday && activePoint.time && <span>{activePoint.time.slice(11,16)}</span>}
           {breaks.map(([label, value]) => (
             <span key={label}>
               {label}{" "}
@@ -745,7 +757,7 @@ export function MarketPriceChart({
 
       <div
         className={`relative w-full min-w-0 ${
-          isFullscreen ? "flex-1 min-h-[160px]" : "h-[288px] sm:h-[375px] lg:h-[460px] xl:h-[510px]"
+          isFullscreen ? "flex-1 min-h-[160px]" : "market-plot h-[288px] sm:h-[375px] lg:h-[460px] xl:h-[510px]"
         }`}
       >
         <div
@@ -772,14 +784,27 @@ export function MarketPriceChart({
                   left: `${left}%`, background: dark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.06)",
                 }} />
               ))}
-              <TrendExtreme high value={labels.high} base={changeBase} />
-              {labels.low !== labels.high && <TrendExtreme high={false} value={labels.low} base={changeBase} />}
-              {!!reference && (
-                <span className="absolute bottom-1 right-1 flex items-center gap-1 rounded px-1"
-                  style={{ background: "var(--label-bg)" }}>
-                  <span className="w-4 border-t border-dashed" style={{ borderColor: referenceColor }} />
-                  {range === "5d" ? "最新" : "昨收"} {priceFormat.format(reference)}
-                </span>
+              {range === "1d" && validClose && labels.ticks.length ? labels.ticks.map(({ y, price }) => {
+                const pct = (price / validClose - 1) * 100;
+                const neutral = Math.abs(pct) < 0.005;
+                return (
+                  <div key={y} className="absolute inset-x-0 flex items-center justify-between -translate-y-1/2"
+                    style={{ top: y, color: neutral ? "var(--muted)" : pct > 0 ? "var(--bull-fg)" : "var(--bear-fg)" }}>
+                    <span className="px-1 bg-[var(--label-bg)]">{priceFormat.format(price)}</span>
+                    <span className="grow border-t border-dashed border-[var(--border)] opacity-60" />
+                    <span className="px-1 bg-[var(--label-bg)]">{neutral ? "0.00" : (pct > 0 ? "+" : "") + pct.toFixed(2)}%</span>
+                  </div>
+                );
+              }) : (
+                <>
+                  <TrendExtreme high value={labels.high} base={changeBase} />
+                  {labels.low !== labels.high && <TrendExtreme high={false} value={labels.low} base={changeBase} />}
+                  {!!reference && (
+                    <span className="absolute bottom-1 right-1 rounded px-1" style={{ background: "var(--label-bg)" }}>
+                      {range === "5d" ? "最新" : "昨收"} {priceFormat.format(reference)}
+                    </span>
+                  )}
+                </>
               )}
               {range === "5d" && changeBase > 0 && !(compactTime && selectedTime != null) && (
                 <span className="absolute right-1 top-1 rounded px-1" style={{ background: "var(--label-bg)" }}>

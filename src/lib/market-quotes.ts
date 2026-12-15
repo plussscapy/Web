@@ -35,6 +35,7 @@ export interface MarketQuote {
 }
 
 interface Breadth {
+  updatedAt: string;
   up: number;
   down: number;
   flat: number;
@@ -148,7 +149,8 @@ function getBreadth(quote?: EastmoneyItem): Breadth | undefined {
   const [up, down, flat] = [quote.f104, quote.f105, quote.f106];
   if (typeof up !== "number" || typeof down !== "number" || typeof flat !== "number" ||
       ![up, down, flat].every((n) => Number.isInteger(n) && n >= 0) || up + down + flat === 0) return;
-  return { up, down, flat, totalTurnover: formatCnyTurnoverFromWan(positiveNumber(quote.f6) / 10_000) };
+  if (!positiveNumber(quote.f124)) return;
+  return { updatedAt: beijingTime(Number(quote.f124) * 1000, true), up, down, flat, totalTurnover: formatCnyTurnoverFromWan(positiveNumber(quote.f6) / 10_000) };
 }
 
 // The THS batch contains both the latest price and every minute of the session.
@@ -202,8 +204,9 @@ export async function fetchLiveQuotes(previous?: LiveQuotes): Promise<LiveQuotes
 
   const sh = getBreadth(eastmoney["1.000001"]);
   const sz = getBreadth(eastmoney["0.399001"]);
-  if (sh && sz) {
+  if (sh && sz && sh.updatedAt.slice(0, 10) === sz.updatedAt.slice(0, 10)) {
     const counts = {
+      updatedAt: sh.updatedAt < sz.updatedAt ? sh.updatedAt : sz.updatedAt,
       up: sh.up + sz.up, down: sh.down + sz.down, flat: sh.flat + sz.flat,
       totalTurnover: sh.totalTurnover && sz.totalTurnover ? formatCnyTurnoverFromWan((positiveNumber(eastmoney["1.000001"]?.f6) + positiveNumber(eastmoney["0.399001"]?.f6)) / 10_000) : undefined,
     };

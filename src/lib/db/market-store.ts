@@ -226,7 +226,7 @@ function buildQuote(board: MarketIndexData, base: MarketBase, live?: LiveQuotes)
       updatedAt: quote.updatedAt ?? "—",
       quoteMode: quote === live?.boards[board.id] ? "live" : "snapshot",
     }),
-    ...(counts && { breadth: {
+    ...(counts?.updatedAt && { breadth: {
       ...board.breadth, ...counts,
       title: board.market === "A股" ? "沪深市场涨跌家数" : board.breadth.title,
       totalTurnover: counts.totalTurnover ?? "—",

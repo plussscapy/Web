@@ -122,9 +122,9 @@ async function funds(key: string) {
 }
 
 export async function searchInstruments(query: string) {
-  const term = query.trim().slice(0, 80);
+  const term = query.normalize("NFKC").trim().slice(0, 80);
   if (!term) return { items: [], unavailable: [] };
-  const key = encodeURIComponent(term.replace(/^(?:sh|sz|bj|hk|fund)(?=\d{5,6}$)/i, ""));
+  const key = encodeURIComponent(term.replace(/^(?:sh|sz|bj|hk|fund)(?=\d{5,6}$)/i, "").replace(/^us(?=[a-z.]+$)/i, ""));
   const replies = await Promise.allSettled([securities(key), funds(key)]);
   const items = new Map<string, Instrument>();
   const unavailable: string[] = [];
@@ -145,4 +145,27 @@ export async function searchInstruments(query: string) {
   const score = (i: Instrument) =>
     Number(normalize(i.code.split(".")[0]) === normalize(term) || normalize(i.name) === normalize(term));
   return { items: [...items.values()].sort((a, b) => score(b) - score(a)), unavailable };
+}
+
+// Resolve only unambiguous tradable matches. An index may share a fund code.
+export function holdingCandidates(input: string, items: Instrument[]) {
+  const key = normalize(input);
+  const manual = key.replace(/^(SH|SZ|BJ|HK|US|FUND)/, prefix => prefix.toLowerCase());
+  const matches = items.filter(i => i.symbol && validSymbol.test(i.symbol));
+  const exact = matches.filter(i => normalize(i.code) === key || normalize(i.name) === key);
+  if (exact.length) return exact;
+  if (validSymbol.test(manual)) {
+    const match = matches.find(i => i.symbol === manual);
+    return [match ?? { id: manual, symbol: manual, code: manual, name: manual,
+      market: currencyFor(manual), kind: manual.startsWith("fund") ? "基金" : "股票" } satisfies Instrument];
+  }
+  return matches;
+}
+
+export function resolveHolding(input: string, candidates: Instrument[]) {
+  if (candidates.length !== 1) return;
+  const item = candidates[0];
+  const key = normalize(input);
+  if (item.symbol && [item.symbol, item.code, item.name].some(s => normalize(s) === key))
+    return { symbol: item.symbol, name: item.name };
 }

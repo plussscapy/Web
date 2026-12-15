@@ -19,16 +19,16 @@ const bundle = await build({
 });
 const mod = { exports: {} };
 new Function("module", "require", bundle.outputFiles[0].text)(mod, require);
-const { isHolding, ledgerSummary, searchInstruments, instrumentPrices } = mod.exports;
-const holding = { symbol: "sh510300", units: 100, cost: 3, name: "沪深300ETF" };
+const { cleanBook, mergeBooks, holdingCandidates, resolveHolding, isHolding, ledgerSummary, searchInstruments, instrumentPrices } = mod.exports;
+const holding = { symbol: "sh510300", units: 100, name: "沪深300ETF" };
 assert.ok(isHolding(holding));
-for (const changes of [{ units: 0 }, { cost: NaN }, { symbol: "sh510300&x" }]) {
+for (const changes of [{ units: 0 }, { units: NaN }, { symbol: "sh510300&x" }]) {
   assert.ok(!isHolding({ ...holding, ...changes }));
 }
 const day = "2026-12-14";
 const quote = { symbol: holding.symbol, price: 4, prevClose: 3.5, updatedAt: day };
 const { totals } = ledgerSummary([holding, { ...holding, symbol: "usAAPL" }], [quote], day);
-assert.deepEqual(totals[0], { currency: "CNY", value: 400, profit: 100, daily: 50 });
+assert.deepEqual(totals[0], { currency: "CNY", value: 400, date: day, latest: 50, percent: 50 / 350 * 100, daily: 50 });
 assert.equal(totals[1].currency, "USD");
 assert.equal(totals[1].value, undefined);
 assert.equal(ledgerSummary([holding], [quote], "2026-12-15").totals[0].daily, undefined);
@@ -77,7 +77,49 @@ try {
           },
         });
   const result = await searchInstruments("000001");
+  assert.equal(resolveHolding("000001", holdingCandidates("000001", result.items)), undefined);
   assert.deepEqual(result.items.map((item) => item.id).sort(), ["fund000001", "sse", "sz000001"]);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+const target = { symbol: "fund000043", name: "嘉实美国成长股票人民币" };
+const fund = { ...target, code: "000043" };
+assert.deepEqual(resolveHolding("000043", holdingCandidates("000043", [fund, { code: "000043" }])), target);
+assert.deepEqual(resolveHolding("ＦＵＮＤ００００４３", holdingCandidates("ＦＵＮＤ００００４３", [fund])), target);
+assert.equal(resolveHolding("USaapl", holdingCandidates("USaapl", [])).symbol, "usAAPL");
+const book = { holdings: [{ ...target, units: 10000 }], hidden: false, days: {} };
+assert.deepEqual(cleanBook({ ...book, holdings: [{ ...book.holdings[0], cost: 1 }] }), book);
+assert.equal(cleanBook({ ...book, holdings: [...book.holdings, ...book.holdings] }), null);
+assert.deepEqual(mergeBooks(book, { ...book, holdings: [{ ...target, units: 1 }] }), book);
+try {
+  const date = new Date();
+  while ([6, 0].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
+  const session = date.toISOString().slice(0, 10);
+  do date.setUTCDate(date.getUTCDate() - 1); while ([6, 0].includes(date.getUTCDay()));
+  const base = date.toISOString().slice(0, 10);
+  let fail = false;
+  globalThis.fetch = async url => {
+    if (url.includes("fundmobapi")) return Response.json({ Success: true, Expansion: base,
+      Datas: { fundStocks: [{ GPDM: "AAPL", GPJC: "Apple", NEWTEXCH: "105", JZBL: "25" }] } });
+    if (url.includes("qt.gtimg")) {
+      if (fail) throw new Error("offline");
+      const fields = Array(36).fill("");
+      fields[3] = "104"; fields[4] = "100"; fields[30] = session + " 10:30:00";
+      return new Response('v_usAAPL="' + fields.join("~") + '";');
+    }
+    return Response.json({ Data: { LSJZList: [{ NAVTYPE: "1", DWJZ: "5", FSRQ: base }, { DWJZ: "4" }] } });
+  };
+  const { items } = await instrumentPrices([target.symbol]);
+  assert.equal(items[0].price, 5.05);
+  assert.equal(items[0].coverage, 25);
+  const { rows } = ledgerSummary(book.holdings, items, session);
+  assert.equal(rows[0].percent.toFixed(2), "1.00");
+  assert.equal(rows[0].daily.toFixed(2), "500.00");
+  fail = true;
+  const fallback = await instrumentPrices([target.symbol]);
+  assert.equal(fallback.items[0].source, "天天基金净值");
+  assert.equal(ledgerSummary(book.holdings, fallback.items, session).rows[0].daily, undefined);
 } finally {
   globalThis.fetch = originalFetch;
 }

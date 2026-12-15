@@ -110,43 +110,10 @@ export function MarketPageSkeleton() {
         aria-label="正在加载实时行情走势"
         className="app-shell pt-5 lg:pt-6 page-bottom-clearance flex flex-col gap-4"
       >
-        {/* Header + 4 Sub-tabs */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="space-y-1.5">
-              <Shimmer className="h-6 w-28 rounded-lg" />
-              <Shimmer className="h-3.5 w-56 rounded-md" />
-            </div>
-            <Shimmer className="h-8 w-20 rounded-full" />
-          </div>
-          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-full border" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-            {[0, 1, 2, 3].map((i) => (
-              <Shimmer key={i} className="h-8 rounded-full" />
-            ))}
-          </div>
+        <Shimmer className="h-11 rounded-md" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[0, 1, 2, 3].map(i => <Shimmer key={i} className="h-[74px] rounded-lg" />)}
         </div>
-
-        {/* 2x3 Board Cards Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div
-              key={i}
-              className="rounded-[14px] border p-3 space-y-2"
-              style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-            >
-              <div className="flex items-center justify-between">
-                <Shimmer className="h-4 w-16 rounded" />
-                <Shimmer className="h-3.5 w-11 rounded" />
-              </div>
-              <Shimmer className="h-6 w-24 rounded-md" />
-              <div className="flex items-center justify-between">
-                <Shimmer className="h-3.5 w-14 rounded" />
-                <Shimmer className="h-5 w-14 rounded" />
-              </div>
-            </div>
-          ))}
-        </div>
-
         {/* Main Trend Chart Card Skeleton */}
         <div
           className="rounded-[18px] border p-4 space-y-4"
@@ -157,7 +124,7 @@ export function MarketPageSkeleton() {
               <Shimmer className="h-5 w-32 rounded-md" />
               <Shimmer className="h-8 w-40 rounded-lg" />
             </div>
-            <div className="flex gap-1.5">
+            <div className="hidden sm:flex gap-1.5">
               {[0, 1, 2, 3].map((i) => (
                 <Shimmer key={i} className="h-7 w-11 rounded-full" />
               ))}

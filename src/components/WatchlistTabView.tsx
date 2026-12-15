@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { EtfHoldingsView } from "@/components/EtfHoldingsView";
 import { EtfRelatedNewsView } from "@/components/EtfRelatedNewsView";
+import { venueLabel, watchVenue } from "@/lib/market-sessions";
 import { useMarketPolling } from "@/components/useMarketPolling";
 import type { InstrumentTrend } from "@/lib/market-holdings";
 import { useAppState } from "@/components/AppProviders";
@@ -712,8 +713,11 @@ export function WatchlistTabView({
                         className="text-[13.5px] sm:text-[14.5px] font-bold leading-tight whitespace-nowrap"
                         style={{ color: colorVar }}
                       >
-                        {formatNum(item.price, item.decimals)}
+                        {item.price > 0 ? formatNum(item.price, item.decimals) : "—"}
                       </div>
+                      {!item.preMarket && (
+                        <div className="text-[10px] text-[var(--muted)] mt-1">{item.updatedAt ? item.updatedAt.slice(5,16) : "暂无报价"}</div>
+                      )}
                       {item.preMarket && (
                         <div
                           className="mt-1 text-[10px] sm:text-[10.5px] leading-none flex items-center justify-end gap-1 whitespace-nowrap"
@@ -842,7 +846,7 @@ export function WatchlistTabView({
                       </div>
                       {item.updatedAt && (
                         <div className="w-full text-[11px] tabular-nums text-[var(--muted)]">
-                          {item.quoteSource} · {item.updatedAt}
+                          {item.quoteSource} · {venueLabel(watchVenue(item))} {item.updatedAt}
                         </div>
                       )}
                       {linkedBoard && (

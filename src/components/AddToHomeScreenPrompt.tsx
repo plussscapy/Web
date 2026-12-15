@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { GlassToast } from "./GlassToast";
+import { installReminderEligible, snoozeInstallReminder } from "@/lib/install-reminder";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -75,7 +76,9 @@ function getManualSteps(platform: PlatformKind): { title: string; steps: string[
 }
 
 export function AddToHomeScreenPrompt() {
-  const isStockBasics = usePathname() === "/me/stock-basics";
+  const pathname = usePathname();
+  const suppressPrompt = pathname === "/me/stock-basics" || pathname === "/ledger";
+  const [remind, setRemind] = useState(false);
   const [rendered, setRendered] = useState(false);
   const [visible, setVisible] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -104,13 +107,12 @@ export function AddToHomeScreenPrompt() {
   }, []);
 
   const closeSheet = useCallback(() => {
-    markSeen();
     setVisible(false);
     window.setTimeout(() => {
       setRendered(false);
       setShowGuide(false);
     }, 400);
-  }, [markSeen]);
+  }, []);
 
   // Register lightweight service worker & capture native install prompt
   useEffect(() => {
@@ -129,6 +131,8 @@ export function AddToHomeScreenPrompt() {
 
     const onAppInstalled = () => {
       deferredPromptRef.current = null;
+      markSeen();
+      setRemind(false);
       closeSheet();
       showToast("已成功添加到桌面");
     };
@@ -141,32 +145,47 @@ export function AddToHomeScreenPrompt() {
       window.removeEventListener("appinstalled", onAppInstalled);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
-  }, [closeSheet, showToast]);
+  }, [closeSheet, showToast, markSeen]);
 
-  // Show bottom-up modal automatically on first visit
   useEffect(() => {
-    if (isStockBasics || isStandaloneMode()) return;
+    if (isStandaloneMode()) return;
     try {
-      if (localStorage.getItem(SITE_CONFIG.storageKeys.installPromptSeen)) {
-        return;
-      }
-    } catch {
-      return;
-    }
+      if (!installReminderEligible(localStorage, sessionStorage, SITE_CONFIG.storageKeys.installPromptSeen, Date.now())) return;
+    } catch { return; }
+    const engage = () => {
+      try {
+        if (installReminderEligible(localStorage, sessionStorage, SITE_CONFIG.storageKeys.installPromptSeen, Date.now())) setRemind(true);
+      } catch { /* Optional reminder */ }
+    };
+    window.addEventListener("pointerup", engage, { once: true });
+    window.addEventListener("keydown", engage, { once: true });
+    return () => {
+      window.removeEventListener("pointerup", engage);
+      window.removeEventListener("keydown", engage);
+    };
+  }, []);
 
-    const openTimer = window.setTimeout(() => {
+  function dismiss(permanent = false) {
+    setRemind(false);
+    if (permanent) markSeen();
+    else try { snoozeInstallReminder(localStorage); } catch { /* optional */ }
+  }
+
+  useEffect(() => {
+    const open = () => {
+      if (isStandaloneMode()) { showToast("已在独立窗口中打开"); return; }
+      try { snoozeInstallReminder(localStorage); } catch { /* optional */ }
+      setRemind(false);
       setRendered(true);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => setVisible(true));
-      });
-    }, 450);
-
-    return () => window.clearTimeout(openTimer);
-  }, [isStockBasics]);
+      requestAnimationFrame(() => setVisible(true));
+    };
+    window.addEventListener("trendlens:install", open);
+    return () => window.removeEventListener("trendlens:install", open);
+  }, [showToast]);
 
   // Lock body scroll & handle Escape while modal is open
   useEffect(() => {
-    if (!rendered || isStockBasics) return;
+    if (!rendered || suppressPrompt) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
@@ -177,7 +196,7 @@ export function AddToHomeScreenPrompt() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [rendered, closeSheet, isStockBasics]);
+  }, [rendered, closeSheet, suppressPrompt]);
 
   const handlePrimaryInstall = async () => {
     const promptEvent = deferredPromptRef.current;
@@ -205,11 +224,22 @@ export function AddToHomeScreenPrompt() {
     setShowGuide(true);
   };
 
-  if (isStockBasics) return null;
+  if (suppressPrompt) return null;
+  const reminder = remind && !rendered && ["/", "/me", "/market"].includes(pathname) ? (
+        <aside aria-label="安装提醒" className="install-reminder app-shell">
+          <b>把见势添加到主屏幕</b>
+          <div className="flex gap-5 text-sm">
+            <button className="min-h-11 text-[var(--brand)]" onClick={() => window.dispatchEvent(new Event("trendlens:install"))}>查看方法</button>
+            <button className="min-h-11" onClick={() => dismiss()}>稍后</button>
+            <button className="min-h-11" onClick={() => dismiss(true)}>不再提示</button>
+          </div>
+        </aside>
+  ) : null;
   const guide = getManualSteps(platform);
 
   return (
     <>
+      {reminder}
       {rendered && (
         <div
           role="dialog"

@@ -30,7 +30,7 @@ export function ValuationRows({ dividendOnly = false }) {
   return (
     <div className="space-y-2 text-sm">
       {items.slice(0, dividendOnly ? 1 : undefined).map((v) => (
-        <div key={v.code} className="p-3 rounded-xl border border-[var(--border)] bg-[var(--bg)]">
+        <div key={v.code} className="py-3 border-t border-[var(--border)]">
           <div className="flex items-center justify-between gap-2">
             <strong>{v.name}</strong>
             <a
@@ -91,21 +91,38 @@ export function ValuationRows({ dividendOnly = false }) {
   );
 }
 
+function useDisclosure(key: string) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    try { setOpen(localStorage.getItem(key) === "1" || (key.endsWith("macro") && location.hash === "#macro")); }
+    catch { /* Optional preference */ }
+  }, [key]);
+  return [open, () => {
+    setOpen(!open);
+    try { localStorage.setItem(key, open ? "0" : "1"); } catch { /* Optional preference */ }
+  }] as const;
+}
+
 export function MacroOverview() {
   const [readings, setReadings] = useState<Reading[]>();
   const [attempt, setAttempt] = useState(0);
-  const [valuationOpen, setValuationOpen] = useState(false);
+  const [valuationOpen, toggleValuation] = useDisclosure("trendlens.market.valuation");
+  const [open, toggle] = useDisclosure("trendlens.market.macro");
+  const [missing, setMissing] = useState<string[]>([]);
 
   useEffect(() => {
+    if (!open) return;
     const controller = new AbortController();
     const refresh = () =>
       fetch("/api/market/macro", { signal: controller.signal })
         .then((r) => r.json())
         .then((data) => {
-          if (!controller.signal.aborted) setReadings(data.readings ?? []);
+          if (controller.signal.aborted) return;
+          setReadings(data.readings ?? []);
+          setMissing(data.missing ?? []);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setReadings([]);
+          if (!controller.signal.aborted) { setMissing([]); setReadings([]); }
         });
     void refresh();
     const timer = setInterval(refresh, 300000);
@@ -113,19 +130,19 @@ export function MacroOverview() {
       clearInterval(timer);
       controller.abort();
     };
-  }, [attempt]);
+  }, [attempt, open]);
 
   return (
     <section
       id="macro"
-      className="masthead-scroll-anchor anim-rise rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+      className="masthead-scroll-anchor anim-rise rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-1"
       style={{ boxShadow: "var(--shadow-card)" }}
     >
-      <div className="flex items-center justify-between">
-        <h2 className="font-semibold text-sm">跨资产行情</h2>
-        <span className="text-xs text-[var(--muted)]">按各市场更新</span>
-      </div>
-
+      <button type="button" aria-expanded={open} onClick={toggle} className="market-heading">
+        <strong>跨资产行情</strong>
+        <span>{missing.length ? missing.length + " 项未更新" : "黄金 · 汇率 · 国债 · 资金"}　{open ? "收起" : "展开"}</span>
+      </button>
+      {open && <div className="pb-3">
       {!readings ? (
         <div
           role="status"
@@ -167,7 +184,7 @@ export function MacroOverview() {
                 {r.value.toLocaleString("zh-CN", { maximumFractionDigits: r.unit === "亿元" ? 2 : 4 })}{" "}
                 <small className="font-normal text-xs">{r.unit}</small>
               </strong>
-              {r.source} ·{" "}
+              {r.source} · {r.asOf.includes("T") ? "北京 " : "数据日 "}
               <span className="whitespace-nowrap">
                 {r.asOf.includes("T")
                   ? new Date(r.asOf).toLocaleString("zh-CN", {
@@ -184,9 +201,9 @@ export function MacroOverview() {
         </div>
       )}
 
-      {readings && readings.length < 5 && (
+      {readings && (missing.length > 0 || !readings.length) && (
         <div className="anim-fade-soft flex items-center justify-between text-sm text-[var(--muted)] min-h-11 mt-1">
-          <span role="status">{readings.length ? "部分行情暂不可用" : "跨资产行情暂不可用"}</span>
+          <span role="status">{missing.length ? missing.join("、") + " 暂未更新" : "跨资产行情请求失败"}</span>
           <button
             type="button"
             className="min-h-11 px-3 rounded-full font-semibold text-[var(--brand)] cursor-pointer transition-transform active:scale-95"
@@ -200,11 +217,12 @@ export function MacroOverview() {
         </div>
       )}
 
-      <div className="mt-3 border-t border-[var(--border)]">
+      </div>}
+      <div className="border-t border-[var(--border)]">
         <button
           type="button"
           aria-expanded={valuationOpen}
-          onClick={() => setValuationOpen((open) => !open)}
+          onClick={toggleValuation}
           className="w-full min-h-[44px] pt-2 pb-0.5 flex items-center justify-between gap-2 text-left text-sm font-semibold text-[var(--brand)] cursor-pointer transition-opacity active:opacity-75"
         >
           <span>指数估值温度计</span>
@@ -235,7 +253,7 @@ export function MacroOverview() {
         >
           <div className="collapsible-inner">
             <div className="pt-2.5 space-y-2.5">
-              <ValuationRows />
+              {valuationOpen && <ValuationRows />}
               <div className="flex justify-end">
                 <Link
                   href="/me/thermometer"
