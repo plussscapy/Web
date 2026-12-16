@@ -741,3 +741,343 @@ button.row:active {
   min-height: 44px;
   flex: none;
 }
+
+/* Phase 2: Per-holding news alerts */
+.holdingAlerts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 4px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--brand-soft) 24%, var(--bg));
+}
+
+.holdingAlertBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 4px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-apple);
+}
+
+@media (hover: hover) {
+  .holdingAlertBtn:hover {
+    background: var(--subtle);
+  }
+}
+
+.alertTag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 650;
+  background: var(--brand-soft);
+  color: var(--brand);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alertTagConstituent {
+  background: color-mix(in srgb, #6366f1 14%, var(--surface));
+  color: #4338ca;
+}
+
+:global(html[data-theme="dark"]) .alertTagConstituent {
+  background: rgba(129, 140, 248, 0.18);
+  color: #c7d2fe;
+}
+
+.alertSentimentDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex: none;
+}
+
+.alertTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.alertTime {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phase 2: Collapsible Portfolio Penetration Diagnosis Card */
+.diagnosisToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.diagnosisHeaderMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.diagnosisChevron {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: var(--subtle);
+  color: var(--text-2);
+  flex: none;
+  transition: transform 260ms var(--ease-apple);
+}
+
+.diagnosisChevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.overlapBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  color: #b45309;
+}
+
+:global(html[data-theme="dark"]) .overlapBadge {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.diagnosisBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.diagnosisSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diagnosisSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.categoryBar {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--subtle);
+}
+
+.categoryBar > div {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 360ms var(--ease-apple);
+}
+
+.categoryLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.categoryLegendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.categoryDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex: none;
+}
+
+.currencyPills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.currencyPill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.currencyPill[data-active="true"] {
+  border-color: var(--brand-ring);
+  background: color-mix(in srgb, var(--brand-soft) 45%, var(--surface));
+  color: var(--text-2);
+}
+
+.currencyPill strong {
+  font-size: 13.5px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.constituentList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.constituentRow {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.constituentTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.constituentRank {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.constituentTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.constituentNameLink,
+.constituentName {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.constituentNameLink:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.constituentCode {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.miniOverlapTag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 650;
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  color: #b45309;
+}
+
+:global(html[data-theme="dark"]) .miniOverlapTag {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.constituentPct {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.constituentTrack {
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+
+.constituentFill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--brand), var(--accent));
+}
+
+.constituentSources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sourceChip {
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}

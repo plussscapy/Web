@@ -2,12 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useAppState } from "@/components/AppProviders";
 import { LedgerContentSkeleton } from "@/components/PageSkeletons";
 import { RollingPrice } from "@/components/RollingPrice";
 import { ledgerSummary, type Book } from "@/lib/ledger";
 import { useInstrumentPrices } from "@/components/useInstrumentPrices";
 import { currencyFor, instrumentPath } from "@/lib/instruments";
+import type { PortfolioDiagnosis, PortfolioFeedResponse, PortfolioHoldingAlert } from "@/lib/portfolio-types";
 import { Entry, type Editor, type EntryTarget } from "./Entry";
+import { PortfolioDiagnosisCard } from "./PortfolioDiagnosisCard";
 import { useBook } from "./useBook";
 import s from "./ledger.module.css";
 
@@ -22,6 +25,24 @@ const money = (n?: number, signed = false) =>
         minimumFractionDigits: 2,
         signDisplay: signed ? "exceptZero" : "auto",
       });
+
+function formatQuotePrice(price: number, symbol: string): string {
+  const digits = symbol.startsWith("fund")
+    ? 4
+    : /^(?:sh(?:51|56|58)|sz159)\d{3,4}$/.test(symbol)
+      ? 3
+      : 2;
+  return price.toLocaleString("zh-CN", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function holdingKind(symbol: string): "基金" | "ETF" | "股票" {
+  if (symbol.startsWith("fund")) return "基金";
+  if (/^(?:sh(?:51|56|58)|sz159)\d{3,4}$/.test(symbol)) return "ETF";
+  return "股票";
+}
 
 function CurrencySegmentedControl({
   currencies,
@@ -189,10 +210,14 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
 }
 
 export function Ledger({ initial }: { initial?: EntryTarget }) {
+  const { openArticle } = useAppState();
   const [editor, setEditor] = useState<Editor | null>(initial ? { target: initial } : null);
   const [currency, setCurrency] = useState(initial ? currencyFor(initial.symbol) : "CNY");
   const [day, setDay] = useState(today);
   const { book, owner, local, saving, issue, persist, importLocal } = useBook(!!editor);
+  const [holdingAlerts, setHoldingAlerts] = useState<Record<string, PortfolioHoldingAlert[]>>({});
+  const [diagnosis, setDiagnosis] = useState<PortfolioDiagnosis | undefined>();
+  const [intelLoading, setIntelLoading] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => {
       setDay(today());
@@ -208,6 +233,78 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
   const displayPrices = useMemo(() => !official ? prices : prices.map(p => p.nav
     ? { symbol: p.symbol, ...p.nav, source: "天天基金净值" as const } : p), [official, prices]);
   const { rows, totals } = useMemo(() => ledgerSummary(holdings, displayPrices, day), [holdings, displayPrices, day]);
+  const intelPayload = useMemo(
+    () =>
+      [...rows]
+        .sort((a, b) => (b.value ?? -1) - (a.value ?? -1))
+        .slice(0, 60)
+        .map((r) => ({
+          symbol: r.symbol,
+          name: r.name,
+          value: r.value != null && Number.isFinite(r.value) ? Math.round(r.value * 100) / 100 : undefined,
+          currency: r.currency,
+          kind: holdingKind(r.symbol),
+        })),
+    [rows]
+  );
+  const intelKey = useMemo(
+    () =>
+      JSON.stringify(
+        intelPayload.map((item) => [
+          item.symbol,
+          item.name,
+          item.value != null ? Math.round(item.value) : null,
+          item.currency,
+        ])
+      ),
+    [intelPayload]
+  );
+
+  useEffect(() => {
+    if (!book || intelPayload.length === 0) {
+      setHoldingAlerts({});
+      setDiagnosis(undefined);
+      setIntelLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setIntelLoading(true);
+      fetch("/api/feed/portfolio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          holdings: intelPayload,
+          watchlist: [],
+          includeDiagnosis: true,
+          limit: 30,
+        }),
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return (await res.json()) as PortfolioFeedResponse;
+        })
+        .then((json) => {
+          if (!controller.signal.aborted) {
+            setHoldingAlerts(json.holdingAlerts ?? {});
+            setDiagnosis(json.diagnosis);
+          }
+        })
+        .catch(() => {
+          // Keep existing alerts/diagnosis on transient failure.
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIntelLoading(false);
+        });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [book, intelKey, intelPayload]);
   useEffect(() => {
     if (!book || loading || editor || saving || issue || (official && hasEstimate)) return;
     const days = { ...book.days };
@@ -503,8 +600,44 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
                       <div><dt>累计盈亏</dt><dd style={{ color: book.hidden ? undefined : tone(h.profit) }}>{amount(h.profit, true)}</dd></div>
                       <div><dt>持有收益率</dt><dd style={{ color: book.hidden ? undefined : tone(h.returnPct) }}>{amount(h.returnPct, true)}{!book.hidden && h.returnPct != null ? "%" : ""}</dd></div>
                     </dl>
+                    {(holdingAlerts[h.symbol]?.length ?? 0) > 0 && (
+                      <div className={s.holdingAlerts} aria-label={`${h.name} 相关动态`}>
+                        {holdingAlerts[h.symbol]!.slice(0, 2).map((alert) => {
+                          const isConstituent = alert.reason.level === "constituent";
+                          const tagLabel = isConstituent && alert.reason.level === "constituent"
+                            ? `重仓 ${alert.reason.constituentName}`
+                            : "直击";
+                          return (
+                            <button
+                              key={alert.id}
+                              type="button"
+                              className={s.holdingAlertBtn}
+                              onClick={() => openArticle(alert.id)}
+                            >
+                              <span
+                                className={`${s.alertTag} ${isConstituent ? s.alertTagConstituent : ""}`}
+                              >
+                                {tagLabel}
+                              </span>
+                              {alert.sentiment && (
+                                <span
+                                  className={s.alertSentimentDot}
+                                  style={{
+                                    backgroundColor:
+                                      alert.sentiment === "bullish" ? "var(--bull-fg)" : "var(--bear-fg)",
+                                  }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className={s.alertTitle}>{alert.title}</span>
+                              <span className={s.alertTime}>{alert.publishedLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className={s.positionFooter}>
-                      <small>{h.quote ? [`现价 ${h.quote.price}`, h.quote.source, h.quote.zone, h.quote.updatedAt].filter(Boolean).join(" · ") : "暂未取得报价"}</small>
+                      <small>{h.quote ? [`现价 ${formatQuotePrice(h.quote.price, h.symbol)}`, h.quote.source, h.quote.zone, h.quote.updatedAt].filter(Boolean).join(" · ") : "暂未取得报价"}</small>
                       <button type="button" className={s.link} onClick={() => setEditor({ target: h, locked: true })}>编辑持仓</button>
                     </div>
                   </div>
@@ -517,9 +650,23 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
           </section>
         </div>
         <div className={s.column}>
+          <PortfolioDiagnosisCard
+            diagnosis={diagnosis}
+            currency={unit}
+            hidden={book.hidden}
+            loading={intelLoading}
+            hasHoldings={holdings.length > 0}
+          />
           <Calendar book={book} day={day} currency={unit} />
           <section className={s.card}>
-            <h2>账本与隐私</h2>
+            <div className={s.line}>
+              <h2>账本与隐私</h2>
+              {holdings.length > 0 && (
+                <Link href="/?view=portfolio" className={s.link}>
+                  全部持仓动态 ›
+                </Link>
+              )}
+            </div>
             <div className="mt-2">
               <p className={s.muted}>
                 {owner ? "持仓、份额和收益日历保存在当前账号，登录同一账号即可同步。" : "访客记录保存在当前浏览器。登录后可将本机记录导入账号，跨设备同步。"}截图只在本机识别。

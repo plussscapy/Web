@@ -1,11 +1,12 @@
 import {
   fetchEastmoneyDailyCandles, fetchTencentBatch, fetchTencentDailyCandles, fetchYahooDailyCandles,
 } from "../../crawler/src/market-sources";
-import { fetchFundDisclosure, type Disclosure, type Holding, type Venue } from "./fund-disclosure";
+import { loadFundDisclosureCached } from "./db/fund-disclosures-store";
+import type { Disclosure, Holding, Venue } from "./fund-disclosure";
 import { fundNavHistory, fundPrice, loadSecurityPrice, type InstrumentPrice, type NavRange } from "./instrument-prices";
 import { lookupInstrument, type Instrument } from "./instruments";
 import {
-  fetchApacHoldings, fetchInstrumentTrend, fetchYahooHoldingQuote, usInstrument,
+  fetchInstrumentTrend, fetchYahooHoldingQuote, usInstrument,
 } from "./market-holdings";
 import { loadInstrumentNews, type RelatedMarketNewsItem } from "./market-related-news";
 import type { TrendPoint } from "./market-data";
@@ -145,9 +146,7 @@ export async function loadInstrumentDetail(symbol: string, range: InstrumentRang
     if (!isFund && instrument?.kind !== "ETF" && instrument?.kind !== "基金") return;
     if (!/^\d{6}$/.test(symbol.slice(isFund ? 4 : 2)) || /^(us|hk)/.test(symbol)) return;
     const code = symbol.slice(isFund ? 4 : 2);
-    const direct = await fetchFundDisclosure(code);
-    if (!direct?.holdings.length && symbol === "sz159687") return fetchApacHoldings();
-    return direct;
+    return loadFundDisclosureCached(code);
   });
   const quotes = disclosure.then(data =>
     fetchTencentBatch(data?.holdings.flatMap(holding => holding.symbol ? [holding.symbol] : []) ?? [], 3_000));

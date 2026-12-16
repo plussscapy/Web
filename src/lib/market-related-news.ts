@@ -1,4 +1,6 @@
-import { fetchArticleMentions } from "@/lib/db/articles-store";
+import { d1Query, isD1Configured } from "@/lib/db/d1-client";
+import { getSourceById } from "@/lib/sources";
+import { fetchArticleMentions, type ArticleMention } from "@/lib/db/articles-store";
 import { ALL_WATCHLIST_CATALOG, type WatchlistItem } from "@/lib/market-data";
 import type { PublicationType, SourceTier } from "@/lib/types";
 import type { Instrument } from "@/lib/instruments";
@@ -42,7 +44,30 @@ function makeThemePattern(theme: string): RegExp {
 }
 
 export async function loadInstrumentNews(instrument: Instrument, now = new Date()): Promise<RelatedMarketNewsItem[]> {
-  const candidates = await fetchArticleMentions(new Date(now.getTime() - 7 * 86400000).toISOString(), now.toISOString());
+  let indexed: ArticleMention[] = [];
+  if (instrument.symbol && isD1Configured()) {
+    try {
+      const rows = await d1Query<ArticleMention & { sourceId: string }>(
+        `SELECT a.id, title, subtitle, source_id AS sourceId, source_name AS source, source_tier AS sourceTier,
+                filing_type AS filingType, published_at AS publishedAt, excerpt
+         FROM article_entities e INDEXED BY idx_article_entities_key
+         CROSS JOIN articles a ON a.id = e.article_id
+         WHERE e.entity_type = 'symbol' AND e.entity_key = ?
+           AND julianday(published_at) BETWEEN julianday(?) AND julianday(?)
+         ORDER BY julianday(published_at) DESC, a.id DESC LIMIT ?`,
+        [instrument.symbol, new Date(now.getTime() - 14 * 86400000).toISOString(), now.toISOString(), MAX_ITEMS],
+      );
+      indexed = rows.map(row => ({ ...row, publicationType: getSourceById(row.sourceId)?.publicationType }));
+    } catch {
+      // Deployments without migration 0010 still have the time-window matcher.
+    }
+  }
+  const candidates = indexed.length >= MAX_ITEMS ? [] : await fetchArticleMentions(
+    new Date(now.getTime() - 7 * 86400000).toISOString(), now.toISOString(),
+  ).catch(error => {
+    if (indexed.length) return [];
+    throw error;
+  });
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const code = escape(instrument.code);
   const symbol = escape(instrument.symbol ?? instrument.code);
@@ -59,7 +84,8 @@ export async function loadInstrumentNews(instrument: Instrument, now = new Date(
     return codePattern.test(field) || Boolean(namePattern?.test(field)) ||
       (/[^\x00-\x7f]/.test(name) && field.replace(/\s+/g, "").includes(compactName));
   }));
-  return matches.sort((a, b) => Date.parse(b.publishedAt ?? "") - Date.parse(a.publishedAt ?? ""))
+  const byId = new Map([...indexed, ...matches].map(article => [article.id, article]));
+  return [...byId.values()].sort((a, b) => Date.parse(b.publishedAt ?? "") - Date.parse(a.publishedAt ?? ""))
     .slice(0, MAX_ITEMS).flatMap(article => article.publishedAt ? [{
       id: article.id, title: article.title, source: article.source, sourceTier: article.sourceTier,
       publicationType: article.publicationType, publishedAt: article.publishedAt,

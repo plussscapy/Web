@@ -1,6 +1,7 @@
 import { decodeHistory, encodeHistory } from "./market-history";
 import type { MarketHistorySnapshot } from "./types";
 import { editorialCandidatesSql, editorialFocusUpdates, type EditorialCandidate } from "./editorial.js";
+import { extractArticleEntities, type EntityExtractionInput } from "./entity-extractor.js";
 import { FEED_SOURCES } from "./feed-sources.js";
 import type { IngestArticle, IngestRunRecord } from "./types.js";
 
@@ -62,7 +63,8 @@ export async function upsertArticlesBatch(
               ELSE articles.read_time
             END,
             cover_json = COALESCE(excluded.cover_json, articles.cover_json),
-            updated_at = datetime('now')`
+            updated_at = datetime('now')
+          RETURNING id, title, subtitle, channel, excerpt, filing_type AS filingType, source_id AS sourceId`
         )
         .bind(
           a.id,
@@ -89,11 +91,69 @@ export async function upsertArticlesBatch(
         )
     );
 
-    await db.batch(statements);
+    // Use the persisted fields, including subtitle/filing type retained by COALESCE on updates.
+    const saved = await db.batch<EntityExtractionInput & { id: string }>(statements);
+    await syncArticleEntitiesBatch(db, saved.map((result, i) => result.results?.[0] ?? chunk[i]));
     written += chunk.length;
   }
 
   return written;
+}
+
+/**
+ * 同步写入文章实体倒排索引（article_entities），若表尚未迁移则静默跳过以免中断资讯入库。
+ */
+export async function syncArticleEntitiesBatch(
+  db: D1Database,
+  articles: Array<EntityExtractionInput & { id: string }>
+): Promise<number> {
+  if (articles.length === 0) return 0;
+
+  const maxRowsPerStmt = 20;
+  const batches: D1PreparedStatement[][] = [[]];
+  let entityCount = 0;
+
+  for (const article of articles) {
+    const entities = extractArticleEntities(article);
+    // Keep an article's deletion and all replacement rows in the same atomic batch.
+    let statements = batches[batches.length - 1];
+    if (statements.length && statements.length + 1 + Math.ceil(entities.length / maxRowsPerStmt) > 40) {
+      statements = [];
+      batches.push(statements);
+    }
+    statements.push(db.prepare(`DELETE FROM article_entities WHERE article_id = ? AND match_source = 'rule'`).bind(article.id));
+    // Keep bind parameters <= 80 per statement (4 params per row * 20 rows = 80)
+    for (let i = 0; i < entities.length; i += maxRowsPerStmt) {
+      const slice = entities.slice(i, i + maxRowsPerStmt);
+      const placeholders = slice.map(() => "(?, ?, ?, ?)").join(", ");
+      const params = slice.flatMap((entity) => [
+        article.id,
+        entity.entityType,
+        entity.entityKey,
+        entity.matchSource,
+      ]);
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO article_entities (article_id, entity_type, entity_key, match_source)
+             VALUES ${placeholders}`
+          )
+          .bind(...params)
+      );
+      entityCount += slice.length;
+    }
+  }
+
+  try {
+    for (const batch of batches) await db.batch(batch);
+    return entityCount;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("no such table") && message.includes("article_entities")) {
+      return 0;
+    }
+    throw error;
+  }
 }
 
 export async function refreshEditorialFocus(db: D1Database): Promise<void> {
@@ -180,6 +240,17 @@ export async function runDailyCleanup(db: D1Database): Promise<{
          AND id NOT IN (SELECT DISTINCT article_id FROM user_bookmarks)`
     )
     .run();
+
+  try {
+    await db
+      .prepare(`DELETE FROM article_entities WHERE article_id NOT IN (SELECT id FROM articles)`)
+      .run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes("no such table")) {
+      throw error;
+    }
+  }
 
   const delRuns = await db
     .prepare(`DELETE FROM ingest_runs WHERE datetime(started_at) < datetime('now', '-14 days')`)
