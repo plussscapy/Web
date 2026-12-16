@@ -123,7 +123,7 @@ const PRACTICE_ACTIONS: Readonly<Record<string, LessonPracticeAction>> = {
     title: "查看红利低波指数的长期股息率与估值温度",
     description: "把分红与股息率放到 5~10 年历史估值分位里观察，看清红利策略所处位置。",
     ctaLabel: "打开估值温度计",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "reports-and-announcements": {
     badge: "学完实战一步",
@@ -165,35 +165,35 @@ const PRACTICE_ACTIONS: Readonly<Record<string, LessonPracticeAction>> = {
     title: "查看大盘宽基估值温度与长期盈利中枢",
     description: "对比沪深300、中证红利等指数的 PE 与历史分位，辅助判断估值性价比。",
     ctaLabel: "查看估值温度",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "comparing-price-to-earnings": {
     badge: "学完实战一步",
     title: "用估值温度计对比主流指数的长期市盈率分位",
     description: "把刚学完的市盈率比较法用到真实市场：查看 10 只主流指数近 5~10 年估值位置。",
     ctaLabel: "打开估值温度计",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "price-to-book": {
     badge: "学完实战一步",
     title: "在估值温度计中结合 PE / PB 看周期与宽基冷热",
     description: "查看多只宽基与红利指数的估值温度曲线，理解不同资产的估值锚。",
     ctaLabel: "查看估值温度",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "price-to-sales": {
     badge: "学完实战一步",
     title: "观察高成长科技指数的估值温度与代表 ETF",
     description: "查看纳斯达克100、科创50等成长方向的历史估值区间与对应 ETF。",
     ctaLabel: "去估值温度计",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "stock-indexes": {
     badge: "学完实战一步",
     title: "打开估值温度计，一次看清主流宽基与策略指数",
     description: "从沪深300到红利低波、恒生科技与标普500，直达各指数的代表 ETF。",
     ctaLabel: "探索指数温度",
-    href: "/market?tab=thermometer",
+    href: "/me/thermometer",
   },
   "etf-nav-and-tracking": {
     badge: "学完实战一步",
@@ -246,7 +246,7 @@ export function getLessonPracticeAction(slug: string): LessonPracticeAction {
       title: "回到市场行情与账本，把知识用到真实标的里",
       description: "查看估值温度、跟踪自选或在账本里做一次持仓穿透诊断。",
       ctaLabel: "查看估值温度",
-      href: "/market?tab=thermometer",
+      href: "/me/thermometer",
     }
   );
 }

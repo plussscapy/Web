@@ -392,10 +392,10 @@ export default function MePage() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-[14.5px] font-semibold" style={{ color: "var(--text)" }}>
-                    红利温度计
+                    估值温度计
                   </div>
                   <div className="text-[12px] mt-0.5 truncate" style={{ color: "var(--muted)" }}>
-                    查看估值指针仪表盘与红利低波指数走势
+                    查看 10 只主流宽基与红利指数近 10 年估值分位
                   </div>
                 </div>
               </div>

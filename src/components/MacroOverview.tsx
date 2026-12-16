@@ -304,7 +304,7 @@ export function MacroOverview() {
               {valuationOpen && <ValuationRows />}
               <div className="flex justify-end">
                 <Link
-                  href="/market?tab=thermometer"
+                  href="/me/thermometer"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] transition-opacity hover:opacity-80"
                 >
                   <span>打开完整估值温度计</span>
