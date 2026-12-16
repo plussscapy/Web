@@ -41,6 +41,8 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
   const [refreshingFeed, setRefreshingFeed] = useState(false);
   const [portfolioLoading, setPortfolioLoading] = useState(false);
   const [portfolioRefreshTick, setPortfolioRefreshTick] = useState(0);
+  const [updatedLabel, setUpdatedLabel] = useState<string>("");
+  const lastRefreshAtRef = useRef<number>(0);
   const [filters, setFilters] = useState(DEFAULT_FEED_FILTERS);
   const [dateRange, setDateRange] = useState<ReturnType<typeof getFeedDateRange>>(null);
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH);
@@ -104,9 +106,21 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
     setVisibleCount(INITIAL_BATCH);
   }
 
+  const formatClock = () => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  };
+
+  useEffect(() => {
+    lastRefreshAtRef.current = Date.now();
+    setUpdatedLabel(formatClock());
+  }, []);
+
   const handleManualRefresh = useCallback(async () => {
+    lastRefreshAtRef.current = Date.now();
     if (activeView === "portfolio") {
       setPortfolioRefreshTick((v) => v + 1);
+      setUpdatedLabel(formatClock());
       return;
     }
     if (refreshingFeed) return;
@@ -118,6 +132,7 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
         if (Array.isArray(json.items) && json.items.length > 0) {
           setArticles(json.items);
         }
+        setUpdatedLabel(formatClock());
       }
     } catch {
       // Keep existing articles on transient network failure.
@@ -125,6 +140,18 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
       setRefreshingFeed(false);
     }
   }, [activeView, refreshingFeed]);
+
+  // Silently refresh when returning to the tab after 2 minutes
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.hidden) return;
+      if (Date.now() - lastRefreshAtRef.current >= 120_000) {
+        void handleManualRefresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [handleManualRefresh]);
 
   const anchorIndex = !restored && restorePosition?.anchor
     ? allFeedArticles.findIndex(({ id }) => id === restorePosition.anchor?.id)
@@ -244,7 +271,35 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
 
   return (
     <main ref={feedRef} tabIndex={-1} className="app-shell pt-5 lg:pt-6 page-bottom-clearance flex flex-col gap-[20px] focus:outline-none">
-      <GreetingBanner />
+      <GreetingBanner
+        action={
+          <button
+            type="button"
+            className={s.greetingRefreshBtn}
+            disabled={isRefreshing}
+            onClick={handleManualRefresh}
+            aria-label="刷新当前资讯"
+            title="点击刷新"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={isRefreshing ? "anim-spin" : undefined}
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+            <span>{isRefreshing ? "更新中…" : updatedLabel ? `${updatedLabel} 更新` : "更新"}</span>
+          </button>
+        }
+      />
 
       <div className={s.viewBar}>
         <div role="tablist" aria-label="首页资讯视图" className={s.segmented}>
@@ -261,41 +316,18 @@ export function HomeFeedClient({ initialArticles }: HomeFeedClientProps) {
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                title={selected ? "再次点击刷新" : undefined}
                 className={s.segmentedBtn}
-                onClick={() => setActiveView(tab.id)}
+                onClick={() => {
+                  if (selected) void handleManualRefresh();
+                  else setActiveView(tab.id);
+                }}
               >
                 {tab.id === "portfolio" && <span className={s.dotBadge} aria-hidden="true" />}
                 <span>{tab.label}</span>
               </button>
             );
           })}
-        </div>
-
-        <div className={s.barActions}>
-          <button
-            type="button"
-            className={s.refreshBtn}
-            disabled={isRefreshing}
-            onClick={handleManualRefresh}
-            aria-label="刷新资讯"
-          >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={isRefreshing ? "anim-spin" : undefined}
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <path d="M21 3v6h-6" />
-            </svg>
-            <span>{isRefreshing ? "刷新中" : "刷新"}</span>
-          </button>
         </div>
       </div>
 

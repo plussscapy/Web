@@ -12,7 +12,11 @@ function getTimeGreeting(hour: number, minute: number): string {
   return "夜深了";
 }
 
-export function GreetingBanner() {
+interface GreetingBannerProps {
+  action?: React.ReactNode;
+}
+
+export function GreetingBanner({ action }: GreetingBannerProps) {
   const { userName } = useAppState();
   const [greeting, setGreeting] = useState("早上好");
 
@@ -27,19 +31,22 @@ export function GreetingBanner() {
   }, []);
 
   return (
-    <section aria-label="问候语" className="min-w-0 anim-rise">
-      <p
-        className="m-0 text-[20px] leading-[28px] font-medium"
-        style={{ color: "var(--muted)" }}
-      >
-        {greeting}，
-      </p>
-      <p
-        className="m-0 mt-1 text-[32px] leading-[40px] font-bold tracking-[-0.025em] truncate"
-        style={{ color: "var(--text)" }}
-      >
-        {userName}
-      </p>
+    <section aria-label="问候语" className="min-w-0 anim-rise flex items-end justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <p
+          className="m-0 text-[20px] leading-[28px] font-medium"
+          style={{ color: "var(--muted)" }}
+        >
+          {greeting}，
+        </p>
+        <p
+          className="m-0 mt-1 text-[32px] leading-[40px] font-bold tracking-[-0.025em] truncate"
+          style={{ color: "var(--text)" }}
+        >
+          {userName}
+        </p>
+      </div>
+      {action && <div className="shrink-0 pb-1">{action}</div>}
     </section>
   );
 }
