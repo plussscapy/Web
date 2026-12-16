@@ -4,21 +4,23 @@ import { useId, useMemo, useRef, useState } from "react";
 import {
   THERMOMETER_ZONES,
   getZoneForTemperature,
-  type HistoryTemperaturePoint,
+  type ThermometerRangeKey,
+  type ValuationHistoryPoint,
 } from "./thermometer-utils";
 
-export type ChartRangeKey = "3m" | "6m" | "1y" | "all";
+export type ChartRangeKey = ThermometerRangeKey;
 
 export const CHART_RANGES: readonly { key: ChartRangeKey; label: string }[] = [
-  { key: "3m", label: "近3月" },
-  { key: "6m", label: "近6月" },
   { key: "1y", label: "近1年" },
+  { key: "3y", label: "近3年" },
+  { key: "5y", label: "近5年" },
   { key: "all", label: "全部" },
 ] as const;
 
 interface ThermometerHistoryChartProps {
-  points: HistoryTemperaturePoint[];
+  points: ValuationHistoryPoint[];
   indexLabel: string;
+  basisLabel: string;
   range: ChartRangeKey;
   onRangeChange: (next: ChartRangeKey) => void;
   loading: boolean;
@@ -36,16 +38,17 @@ const PLOT_H = H - PAD_T - PAD_B;
 
 const TEMP_TICKS = [100, 80, 60, 40, 20, 0] as const;
 
-function formatPrice(val: number): string {
-  return val.toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+function formatRefValue(val: number, isPe: boolean): string {
+  if (isPe) return `${val.toFixed(1)}x`;
+  return val >= 1000
+    ? val.toLocaleString("zh-CN", { maximumFractionDigits: 0 })
+    : val.toFixed(1);
 }
 
 export function ThermometerHistoryChart({
   points,
   indexLabel,
+  basisLabel,
   range,
   onRangeChange,
   loading,
@@ -59,36 +62,64 @@ export function ThermometerHistoryChart({
 
   const chartModel = useMemo(() => {
     if (points.length === 0) return null;
-    let minP = Infinity;
-    let maxP = -Infinity;
+
+    const hasPe = points.some((pt) => typeof pt.pe === "number" && Number.isFinite(pt.pe) && pt.pe > 0);
+    const hasClose = points.some((pt) => typeof pt.close === "number" && Number.isFinite(pt.close) && pt.close > 0);
+    const refMode: "pe" | "close" | "none" = hasPe ? "pe" : hasClose ? "close" : "none";
+
+    const getRef = (pt: ValuationHistoryPoint): number | undefined => {
+      if (refMode === "pe") return pt.pe;
+      if (refMode === "close") return pt.close;
+      return undefined;
+    };
+
+    let minRef = Infinity;
+    let maxRef = -Infinity;
     for (const pt of points) {
-      if (pt.price < minP) minP = pt.price;
-      if (pt.price > maxP) maxP = pt.price;
+      const v = getRef(pt);
+      if (v !== undefined && Number.isFinite(v) && v > 0) {
+        if (v < minRef) minRef = v;
+        if (v > maxRef) maxRef = v;
+      }
     }
-    const span = maxP - minP;
-    const pad = span > 0 ? span * 0.08 : Math.max(minP * 0.05, 1);
-    const yMin = Math.max(0, minP - pad);
-    const yMax = maxP + pad;
+
+    const hasValidRef = refMode !== "none" && Number.isFinite(minRef) && Number.isFinite(maxRef);
+    const span = hasValidRef ? maxRef - minRef : 1;
+    const pad = span > 0 ? span * 0.08 : Math.max(minRef * 0.05, 1);
+    const yMin = hasValidRef ? Math.max(0, minRef - pad) : 0;
+    const yMax = hasValidRef ? maxRef + pad : 100;
 
     const xAt = (i: number) =>
       points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (i / (points.length - 1)) * PLOT_W;
     const yTemp = (t: number) => PAD_T + ((100 - t) / 100) * PLOT_H;
-    const yPrice = (p: number) => PAD_T + ((yMax - p) / Math.max(yMax - yMin, 0.0001)) * PLOT_H;
+    const yRef = (v: number) => PAD_T + ((yMax - v) / Math.max(yMax - yMin, 0.0001)) * PLOT_H;
 
     const tempPath = points
       .map((pt, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yTemp(pt.temperature).toFixed(1)}`)
       .join(" ");
 
-    const pricePath = points
-      .map((pt, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yPrice(pt.price).toFixed(1)}`)
-      .join(" ");
+    let refPath = "";
+    if (hasValidRef) {
+      let started = false;
+      const parts: string[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const v = getRef(points[i]);
+        if (v !== undefined && Number.isFinite(v) && v > 0) {
+          parts.push(`${started ? "L" : "M"}${xAt(i).toFixed(1)},${yRef(v).toFixed(1)}`);
+          started = true;
+        }
+      }
+      refPath = parts.join(" ");
+    }
 
-    const priceTicks = [0, 0.2, 0.4, 0.6, 0.8, 1].map((ratio) => ({
-      y: PAD_T + ratio * PLOT_H,
-      value: yMax - ratio * (yMax - yMin),
-    }));
+    const refTicks = hasValidRef
+      ? [0, 0.2, 0.4, 0.6, 0.8, 1].map((ratio) => ({
+          y: PAD_T + ratio * PLOT_H,
+          value: yMax - ratio * (yMax - yMin),
+        }))
+      : [];
 
-    return { xAt, yTemp, yPrice, tempPath, pricePath, priceTicks };
+    return { xAt, yTemp, yRef, tempPath, refPath, refTicks, refMode, hasValidRef, getRef };
   }, [points]);
 
   const activeIndex =
@@ -121,15 +152,17 @@ export function ThermometerHistoryChart({
 
   const axisColor = isDark ? "rgba(148, 163, 184, 0.78)" : "rgba(82, 96, 113, 0.85)";
   const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(15, 23, 42, 0.08)";
-  const priceLineColor = isDark ? "rgba(226, 232, 240, 0.82)" : "rgba(51, 65, 85, 0.72)";
+  const refLineColor = isDark ? "rgba(226, 232, 240, 0.72)" : "rgba(51, 65, 85, 0.62)";
   const crosshairColor = isDark ? "rgba(226, 232, 240, 0.35)" : "rgba(15, 23, 42, 0.25)";
+
+  const activeRefVal = activePoint && chartModel ? chartModel.getRef(activePoint) : undefined;
 
   return (
     <div className="space-y-3">
       {/* Live Scrub / Latest Readout Header */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[12.5px] tabular-nums">
         <span className="font-medium text-[var(--muted)]">
-          {activePoint ? activePoint.date : loading ? "加载历史走势…" : "暂无走势数据"}
+          {activePoint ? activePoint.date : loading ? "加载历史估值曲线…" : "暂无历史估值曲线"}
         </span>
         {activePoint && (
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
@@ -139,20 +172,43 @@ export function ThermometerHistoryChart({
                 className="inline-block h-2 w-2 rounded-full"
                 style={{ backgroundColor: activeZoneColor }}
               />
-              <span>区间温度</span>
+              <span>估值温度</span>
               <span style={{ color: activeZoneColor }}>{activePoint.temperature}°C</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-2)]">
-              <span
-                aria-hidden="true"
-                className="inline-block h-2 w-2 rounded-full"
-                style={{ backgroundColor: priceLineColor }}
-              />
-              <span>{indexLabel}</span>
-              <span className="font-semibold text-[var(--text)]">
-                {formatPrice(activePoint.price)}
+            {activePoint.pe !== undefined && Number.isFinite(activePoint.pe) && activePoint.pe > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-2)]">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{ backgroundColor: refLineColor }}
+                />
+                <span>PE</span>
+                <span className="font-semibold text-[var(--text)]">
+                  {activePoint.pe.toFixed(2)}倍
+                </span>
               </span>
-            </span>
+            )}
+            {activePoint.dividendYield !== undefined && Number.isFinite(activePoint.dividendYield) && (
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--text-2)]">
+                <span>股息率</span>
+                <span className="font-semibold text-[var(--text)]">
+                  {activePoint.dividendYield.toFixed(2)}%
+                </span>
+              </span>
+            )}
+            {activePoint.pe === undefined && activePoint.close !== undefined && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-2)]">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{ backgroundColor: refLineColor }}
+                />
+                <span>点位</span>
+                <span className="font-semibold text-[var(--text)]">
+                  {activePoint.close.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
+                </span>
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -165,11 +221,11 @@ export function ThermometerHistoryChart({
             aria-busy="true"
             className="h-[210px] sm:h-[235px] w-full rounded-[10px] skeleton-shimmer"
           >
-            <span className="sr-only">正在获取历史温度走势…</span>
+            <span className="sr-only">正在获取历史估值温度曲线…</span>
           </div>
         ) : !chartModel || points.length < 2 ? (
           <div className="h-[200px] grid place-items-center text-[13px] text-[var(--muted)]">
-            当前周期暂无足够的历史点位数据
+            当前指数暂无足够的历史估值序列
           </div>
         ) : (
           <svg
@@ -177,7 +233,7 @@ export function ThermometerHistoryChart({
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full h-auto touch-pan-y select-none"
             role="img"
-            aria-label={`${indexLabel}历史区间温度与点位双轴走势图`}
+            aria-label={`${indexLabel}历史估值温度走势图（${basisLabel}）`}
             onPointerDown={(e) => handlePointer(e.clientX)}
             onPointerMove={(e) => {
               if (e.pointerType === "mouse" || e.buttons > 0) handlePointer(e.clientX);
@@ -186,7 +242,6 @@ export function ThermometerHistoryChart({
             onPointerCancel={() => setHoverIdx(null)}
           >
             <defs>
-              {/* Exact Y-axis temperature color gradient mapped from 0°C (bottom) to 100°C (top) */}
               <linearGradient
                 id={`${uid}-temp-stroke`}
                 gradientUnits="userSpaceOnUse"
@@ -236,10 +291,10 @@ export function ThermometerHistoryChart({
               );
             })}
 
-            {/* Horizontal grid lines + Left temperature ticks + Right index ticks */}
+            {/* Horizontal grid lines + Left temperature ticks + Right PE/level ticks */}
             {TEMP_TICKS.map((temp, i) => {
               const y = chartModel.yTemp(temp);
-              const priceTick = chartModel.priceTicks[i];
+              const refTick = chartModel.refTicks[i];
               return (
                 <g key={temp}>
                   <line
@@ -260,7 +315,7 @@ export function ThermometerHistoryChart({
                   >
                     {temp}°C
                   </text>
-                  {priceTick && (
+                  {refTick && (
                     <text
                       x={PAD_L + PLOT_W + 6}
                       y={y + 3.5}
@@ -269,29 +324,32 @@ export function ThermometerHistoryChart({
                       fontSize="10"
                       style={{ fontVariantNumeric: "tabular-nums" }}
                     >
-                      {priceTick.value.toFixed(0)}
+                      {formatRefValue(refTick.value, chartModel.refMode === "pe")}
                     </text>
                   )}
                 </g>
               );
             })}
 
-            {/* Neutral index level line */}
-            <path
-              d={chartModel.pricePath}
-              fill="none"
-              stroke={priceLineColor}
-              strokeWidth="1.5"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
+            {/* Secondary PE / Index reference line */}
+            {chartModel.refPath && (
+              <path
+                d={chartModel.refPath}
+                fill="none"
+                stroke={refLineColor}
+                strokeWidth="1.35"
+                strokeDasharray="4 3"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            )}
 
-            {/* Multi-zone vertical-gradient temperature line */}
+            {/* Primary unified valuation temperature curve */}
             <path
               d={chartModel.tempPath}
               fill="none"
               stroke={`url(#${uid}-temp-stroke)`}
-              strokeWidth="2"
+              strokeWidth="2.1"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -308,14 +366,16 @@ export function ThermometerHistoryChart({
                   strokeWidth="1"
                   strokeDasharray="3 3"
                 />
-                <circle
-                  cx={chartModel.xAt(activeIndex)}
-                  cy={chartModel.yPrice(activePoint.price)}
-                  r="3.5"
-                  fill={isDark ? "#262628" : "#ffffff"}
-                  stroke={priceLineColor}
-                  strokeWidth="2"
-                />
+                {activeRefVal !== undefined && chartModel.hasValidRef && (
+                  <circle
+                    cx={chartModel.xAt(activeIndex)}
+                    cy={chartModel.yRef(activeRefVal)}
+                    r="3.2"
+                    fill={isDark ? "#262628" : "#ffffff"}
+                    stroke={refLineColor}
+                    strokeWidth="1.8"
+                  />
+                )}
                 <circle
                   cx={chartModel.xAt(activeIndex)}
                   cy={chartModel.yTemp(activePoint.temperature)}
@@ -367,7 +427,7 @@ export function ThermometerHistoryChart({
       {/* Soft-Glass Apple-Spring Range Selector */}
       <div
         role="tablist"
-        aria-label="历史走势周期"
+        aria-label="历史估值周期"
         className="relative grid grid-cols-4 h-[38px] p-[3px] rounded-full"
         style={{ backgroundColor: "var(--subtle)" }}
       >

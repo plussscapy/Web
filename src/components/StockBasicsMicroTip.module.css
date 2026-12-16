@@ -1,0 +1,85 @@
+.strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--brand-ring) 72%, var(--border));
+  background: color-mix(in srgb, var(--brand-soft) 36%, var(--surface));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex: none;
+}
+
+.links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lessonLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+  font-weight: 550;
+  text-decoration: none;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: color 160ms var(--ease-apple), background-color 160ms var(--ease-apple);
+}
+
+@media (hover: hover) {
+  .lessonLink:hover {
+    color: var(--brand);
+    background: var(--brand-soft);
+  }
+}
+
+.sep {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.dismissBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  color: var(--muted);
+  flex: none;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-apple), color 160ms var(--ease-apple);
+}
+
+@media (hover: hover) {
+  .dismissBtn:hover {
+    background: var(--subtle);
+    color: var(--text);
+  }
+}

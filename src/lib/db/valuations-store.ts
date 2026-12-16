@@ -1,170 +1,86 @@
 import { d1Execute, d1Query, isD1Configured } from "@/lib/db/d1-client";
 import {
-  STATIC_INDEX_VALUATIONS,
-  fetchAllCsiValuations,
-  mergeValuationSnapshots,
-  type IndexValuationItem,
+  STATIC_INDEX_VALUATIONS, fetchAllLiveValuations, mergeValuationSnapshots,
+  type ValuationSnapshot,
 } from "@/lib/index-valuations";
+import type { LiveValuationsResponse } from "@/lib/phase3-types";
 import { refreshMarketSnapshot } from "@/lib/market-refresh";
 
-const SNAPSHOT_KEY = "valuations";
-const NORMAL_REFRESH_MS = 30 * 60 * 1000; // Check CSI every 30 minutes
-const FORCE_COOLDOWN_MS = 2 * 60 * 1000; // Protect upstream on manual refresh
-const D1_READ_CACHE_MS = 60 * 1000;
+export type { LiveValuationsResponse } from "@/lib/phase3-types";
 
-interface StoredValuationsPayload {
-  items?: IndexValuationItem[];
-  checkedAt?: string;
-}
+// Separate key prevents legacy 20-day P/E1 + dividend snapshots contaminating the PE series.
+const SNAPSHOT_KEY = "valuations:csi-perf:v1";
+const NORMAL_REFRESH_MS = 30 * 60_000;
+const FORCE_COOLDOWN_MS = 2 * 60_000;
+type State = { items: ValuationSnapshot[]; checkedAt: string };
+type Payload = { checkedAt: string; daily: Record<string, Record<string, [number, number]>> };
+let cached: State | undefined;
+let lastRead = 0;
 
-interface D1CacheState {
-  items: IndexValuationItem[];
-  checkedAtMs: number;
-  checkedAt: string | null;
-  loadedAt: number;
-}
-
-export interface LiveValuationsResponse {
-  items: IndexValuationItem[];
-  checkedAt: string | null;
-  mode: "live" | "snapshot" | "static";
-}
-
-let d1Cache: D1CacheState | null = null;
-
-function isValidItem(value: unknown): value is IndexValuationItem {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  const pe = v.pe as Record<string, unknown> | undefined;
-  const dy = v.dividendYield as Record<string, unknown> | undefined;
-  return (
-    typeof v.code === "string" &&
-    typeof v.name === "string" &&
-    typeof v.source === "string" &&
-    typeof v.start === "string" &&
-    typeof v.end === "string" &&
-    typeof v.samples === "number" &&
-    typeof pe?.value === "number" &&
-    typeof pe?.percentile === "number" &&
-    typeof dy?.value === "number" &&
-    typeof dy?.percentile === "number"
-  );
-}
-
-function parseSqliteUtc(ts?: string | null): number {
-  if (!ts) return 0;
-  const iso = ts.includes("T") ? ts : `${ts.replace(" ", "T")}Z`;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-async function readD1Snapshot(bypassMemCache = false): Promise<D1CacheState | null> {
-  if (!isD1Configured()) return null;
-  if (!bypassMemCache && d1Cache && Date.now() - d1Cache.loadedAt < D1_READ_CACHE_MS) {
-    return d1Cache;
-  }
+async function readSnapshot(force: boolean): Promise<State | undefined> {
+  if (!isD1Configured() || (!force && cached && Date.now() - lastRead < 60_000)) return cached;
   try {
-    const rows = await d1Query<{ payload_json: string; updated_at: string }>(
-      "SELECT payload_json, updated_at FROM market_snapshots WHERE snapshot_key = ? LIMIT 1",
-      [SNAPSHOT_KEY],
+    const [row] = await d1Query<{ payload_json: string }>(
+      "SELECT payload_json FROM market_snapshots WHERE snapshot_key = ?", [SNAPSHOT_KEY],
     );
-    const row = rows[0];
-    if (!row?.payload_json) return null;
-    const parsed = JSON.parse(row.payload_json) as StoredValuationsPayload;
-    const items = Array.isArray(parsed.items) ? parsed.items.filter(isValidItem) : [];
-    const checkedAtMs = parseSqliteUtc(parsed.checkedAt ?? row.updated_at);
-    const next: D1CacheState = {
-      items: mergeValuationSnapshots(items, STATIC_INDEX_VALUATIONS),
-      checkedAtMs,
-      checkedAt: parsed.checkedAt ?? (checkedAtMs ? new Date(checkedAtMs).toISOString() : null),
-      loadedAt: Date.now(),
-    };
-    d1Cache = next;
-    return next;
+    lastRead = Date.now();
+    if (!row) return cached;
+    const { checkedAt, daily } = JSON.parse(row.payload_json) as Payload;
+    if (!Number.isFinite(Date.parse(checkedAt))) return cached;
+    const deltas = Object.entries(daily).map(([code, byDate]) => ({
+      code, additions: Object.entries(byDate).map(([date, [pe, close]]) => ({ date, pe, close })),
+    }));
+    const items = mergeValuationSnapshots(deltas, cached?.items);
+    cached = { items, checkedAt: cached && cached.checkedAt > checkedAt ? cached.checkedAt : checkedAt };
   } catch {
-    return d1Cache;
+    // An unmigrated or unavailable database must not block the bundled baseline.
   }
+  return cached;
 }
 
-async function writeD1Snapshot(items: IndexValuationItem[], checkedAt: string): Promise<void> {
+async function writeSnapshot(state: State) {
+  cached = state;
   if (!isD1Configured()) return;
+  const daily: Payload["daily"] = {};
+  for (const { code, additions } of state.items) {
+    if (!additions?.length) continue;
+    daily[code] = Object.fromEntries(additions.map(({ date, pe, close }) => [date, [pe, close]]));
+  }
   try {
-    const payload = JSON.stringify({ items, checkedAt });
+    // Merge per date atomically so concurrent partial provider responses cannot erase other days.
     await d1Execute(
       `INSERT INTO market_snapshots (snapshot_key, payload_json, source, updated_at)
-       VALUES (?, ?, 'csi-oss', datetime('now'))
+       VALUES (?, ?, 'csi-perf', datetime('now'))
        ON CONFLICT(snapshot_key) DO UPDATE SET
-         payload_json = excluded.payload_json,
-         source = excluded.source,
+         payload_json = json_patch(market_snapshots.payload_json, excluded.payload_json),
          updated_at = datetime('now')`,
-      [SNAPSHOT_KEY, payload],
+      [SNAPSHOT_KEY, JSON.stringify({ checkedAt: state.checkedAt, daily })],
     );
-    d1Cache = {
-      items,
-      checkedAtMs: Date.parse(checkedAt),
-      checkedAt,
-      loadedAt: Date.now(),
-    };
   } catch {
-    // Keep serving fresh in-memory data even if D1 write fails transiently.
+    // Keep the current observation in memory if D1 is offline.
   }
 }
 
-export async function getLiveIndexValuations(
-  options: { force?: boolean } = {},
-): Promise<LiveValuationsResponse> {
-  const force = Boolean(options.force);
-  const stored = await readD1Snapshot(force);
-  const baseItems = stored?.items ?? STATIC_INDEX_VALUATIONS;
-  const now = Date.now();
-  const minInterval = force ? FORCE_COOLDOWN_MS : NORMAL_REFRESH_MS;
-  const storedIsFresh = stored ? now - stored.checkedAtMs < minInterval : false;
-
-  if (stored && storedIsFresh) {
-    return {
-      items: stored.items,
-      checkedAt: stored.checkedAt,
-      mode: "snapshot",
-    };
+export async function getLiveIndexValuations({ force = false } = {}): Promise<LiveValuationsResponse> {
+  const stored = await readSnapshot(force);
+  const interval = force ? FORCE_COOLDOWN_MS : NORMAL_REFRESH_MS;
+  let state = stored;
+  let mode: LiveValuationsResponse["mode"] = stored ? "snapshot" : "static";
+  if (!stored || Date.now() - Date.parse(stored.checkedAt) >= interval) {
+    const result = await refreshMarketSnapshot<State>(force ? "valuations:force" : "valuations", async () => {
+      const items = await fetchAllLiveValuations(stored?.items);
+      if (!items.length) return;
+      const next = { items, checkedAt: new Date().toISOString() };
+      await writeSnapshot(next);
+      return next;
+    }, interval);
+    if (result.data && (!stored || result.data.checkedAt > stored.checkedAt)) {
+      state = result.data;
+      mode = result.observedAt && Date.now() - result.observedAt < 5000 ? "live" : "snapshot";
+    }
   }
-
-  const refreshKey = force ? "market_valuations_force" : "market_valuations";
-  const result = await refreshMarketSnapshot<LiveValuationsResponse>(
-    refreshKey,
-    async () => {
-      const liveItems = await fetchAllCsiValuations(8_000);
-      if (liveItems.length === 0) return undefined;
-      const merged = mergeValuationSnapshots(liveItems, baseItems);
-      const checkedAt = new Date().toISOString();
-      await writeD1Snapshot(merged, checkedAt);
-      return {
-        items: merged,
-        checkedAt,
-        mode: "live",
-      };
-    },
-    minInterval,
-  );
-
-  if (result.data) {
-    return {
-      items: mergeValuationSnapshots(result.data.items, baseItems),
-      checkedAt: result.data.checkedAt,
-      mode: result.observedAt && Date.now() - result.observedAt < 5_000 ? "live" : "snapshot",
-    };
-  }
-
-  if (stored) {
-    return {
-      items: stored.items,
-      checkedAt: stored.checkedAt,
-      mode: "snapshot",
-    };
-  }
-
   return {
-    items: STATIC_INDEX_VALUATIONS,
-    checkedAt: null,
-    mode: "static",
+    items: state ? state.items.map(({ additions, ...item }) => item) : STATIC_INDEX_VALUATIONS,
+    checkedAt: state?.checkedAt ?? null, mode,
   };
 }

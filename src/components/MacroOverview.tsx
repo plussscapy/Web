@@ -2,90 +2,138 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import valuationsFallback from "@/lib/index-valuations.json";
-import type { IndexValuationItem } from "@/lib/index-valuations";
+import {
+  INDEX_VALUATIONS,
+  computeValuationTemperature,
+  formatSpanLabel,
+  getZoneForTemperature,
+  normalizeValuationItem,
+  type IndexValuationItem,
+} from "@/app/me/thermometer/thermometer-utils";
 
 type Reading = { name: string; unit: string; value: number; asOf: string; source: string };
 
 export function ValuationRows({ dividendOnly = false }) {
-  const [items, setItems] = useState<IndexValuationItem[]>(
-    valuationsFallback as IndexValuationItem[],
-  );
+  const [items, setItems] = useState<IndexValuationItem[]>(INDEX_VALUATIONS);
 
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/market/valuations", { cache: "no-store", signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: IndexValuationItem[] } | null) => {
-        if (!controller.signal.aborted && Array.isArray(data?.items) && data.items.length > 0) {
-          setItems(data.items);
-        }
-      })
+      .then(
+        (
+          data: {
+            items?: Array<Partial<IndexValuationItem> & { code: string; name: string }>;
+          } | null,
+        ) => {
+          if (!controller.signal.aborted && Array.isArray(data?.items) && data.items.length > 0) {
+            setItems(data.items.map(normalizeValuationItem));
+          }
+        },
+      )
       .catch(() => {
         // Keep fallback snapshot on transient error.
       });
     return () => controller.abort();
   }, []);
 
+  const visible = dividendOnly
+    ? items.filter((v) => v.category === "红利" || v.code === "000922" || v.code === "H30269").slice(0, 2)
+    : items.slice(0, 6);
+
   return (
     <div className="space-y-2 text-sm">
-      {items.slice(0, dividendOnly ? 1 : undefined).map((v) => (
-        <div key={v.code} className="py-3 border-t border-[var(--border)]">
-          <div className="flex items-center justify-between gap-2">
-            <strong>{v.name}</strong>
-            <a
-              href={v.source}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--brand)] transition-opacity hover:opacity-80"
-            >
-              <span>中证指数 · {v.end}</span>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M7 17 17 7" />
-                <path d="M7 7h10v10" />
-              </svg>
-            </a>
-          </div>
-          <div className="grid grid-cols-2 gap-3 mt-2 tabular-nums">
-            {(
-              [
-                ["市盈率", v.pe, "倍"],
-                ["股息率", v.dividendYield, "%"],
-              ] as const
-            ).map(([label, item, unit]) => (
-              <div key={label}>
-                {label} {item.value}
-                {unit}
-                <div className="text-xs text-[var(--muted)] mt-1">
-                  {v.samples} 日分位 {item.percentile}%
-                </div>
-                <div className="mt-2 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
-                  <div
-                    className="rounded-full h-full bg-[var(--brand)]"
-                    style={{
-                      width: item.percentile + "%",
-                      transition: "width 500ms var(--ease-apple)",
-                    }}
-                  />
-                </div>
+      {(visible.length ? visible : items.slice(0, 1)).map((v) => {
+        const temp = computeValuationTemperature(v);
+        const zone = getZoneForTemperature(temp);
+        const span = formatSpanLabel(v);
+        const metrics: Array<{ label: string; value: string; percentile: number }> = [
+          {
+            label: "市盈率",
+            value: v.pe.value > 0 ? `${v.pe.value.toFixed(2)}倍` : "—",
+            percentile: v.pe.percentile,
+          },
+        ];
+        if (v.dividendYield) {
+          metrics.push({
+            label: "股息率",
+            value: `${v.dividendYield.value.toFixed(2)}%`,
+            percentile: v.dividendYield.percentile,
+          });
+        } else if (v.pb) {
+          metrics.push({
+            label: "市净率",
+            value: `${v.pb.value.toFixed(2)}倍`,
+            percentile: v.pb.percentile,
+          });
+        }
+
+        return (
+          <div key={v.code} className="py-3 border-t border-[var(--border)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <strong className="truncate">{v.name}</strong>
+                <span
+                  className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums shrink-0"
+                  style={{
+                    backgroundColor: `${zone.color}20`,
+                    color: zone.colorLight,
+                  }}
+                >
+                  {temp}°C {zone.name}
+                </span>
               </div>
-            ))}
+              {v.source && v.source.startsWith("http") ? (
+                <a
+                  href={v.source}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--brand)] transition-opacity hover:opacity-80 shrink-0"
+                >
+                  <span>{v.end}</span>
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M7 17 17 7" />
+                    <path d="M7 7h10v10" />
+                  </svg>
+                </a>
+              ) : (
+                <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">{v.end}</span>
+              )}
+            </div>
+            <div className={`grid ${metrics.length > 1 ? "grid-cols-2" : "grid-cols-1"} gap-3 mt-2 tabular-nums`}>
+              {metrics.map((metric) => (
+                <div key={metric.label}>
+                  {metric.label} {metric.value}
+                  <div className="text-xs text-[var(--muted)] mt-1">
+                    {span}分位 {metric.percentile.toFixed(1)}%
+                  </div>
+                  <div className="mt-2 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">
+                    <div
+                      className="rounded-full h-full bg-[var(--brand)]"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, metric.percentile))}%`,
+                        transition: "width 500ms var(--ease-apple)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <p className="text-xs leading-5 text-[var(--muted)]">
-        总股本口径。分位为样本中不高于当日数值的交易日占比，仅反映近 20 个交易日。暂无经核实的 5 年或 10
-        年分位。
+        分位按各指数实际可用长期历史区间计算（起止日期与口径详见估值温度计），仅供参考。
       </p>
     </div>
   );
@@ -256,10 +304,10 @@ export function MacroOverview() {
               {valuationOpen && <ValuationRows />}
               <div className="flex justify-end">
                 <Link
-                  href="/me/thermometer"
+                  href="/market?tab=thermometer"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] transition-opacity hover:opacity-80"
                 >
-                  <span>打开红利温度计仪表盘</span>
+                  <span>打开完整估值温度计</span>
                   <svg
                     width="13"
                     height="13"

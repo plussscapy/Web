@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useAppState } from "@/components/AppProviders";
 import { LedgerContentSkeleton } from "@/components/PageSkeletons";
 import { RollingPrice } from "@/components/RollingPrice";
+import { StockBasicsMicroTip } from "@/components/StockBasicsMicroTip";
 import { ledgerSummary, type Book } from "@/lib/ledger";
 import { useInstrumentPrices } from "@/components/useInstrumentPrices";
 import { currencyFor, instrumentPath } from "@/lib/instruments";
+import type { CalendarBackfillDay, CalendarBackfillResponse } from "@/lib/phase3-types";
 import type { PortfolioDiagnosis, PortfolioFeedResponse, PortfolioHoldingAlert } from "@/lib/portfolio-types";
 import { Entry, type Editor, type EntryTarget } from "./Entry";
 import { PortfolioDiagnosisCard } from "./PortfolioDiagnosisCard";
@@ -97,18 +99,48 @@ function CurrencySegmentedControl({
   );
 }
 
-function Calendar({ book, day, currency }: { book: Book; day: string; currency: string }) {
+function basisText(basis: CalendarBackfillDay["basis"]): string {
+  if (basis === "nav") return "已披露净值核算";
+  if (basis === "close") return "历史收盘核算";
+  return "收盘/净值核算";
+}
+
+function Calendar({
+  book,
+  day,
+  currency,
+  backfilled,
+  backfillLoading,
+}: {
+  book: Book;
+  day: string;
+  currency: string;
+  backfilled: Record<string, CalendarBackfillDay>;
+  backfillLoading: boolean;
+}) {
   const [offset, setOffset] = useState(0);
   const base = new Date(day + "T00:00:00Z");
   const first = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + offset, 1));
   const month = first.toISOString().slice(0, 7);
   const count = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   const [selected, setSelected] = useState(day);
-  const daily = book.days[currency + selected];
+  const selectedKey = currency + selected;
+  const savedDaily = book.days[selectedKey];
+  const backfilledDaily = savedDaily == null ? backfilled[selectedKey] : undefined;
+  const daily = savedDaily ?? backfilledDaily?.value;
+  const backfillCount = Object.keys(backfilled).filter((k) => k.startsWith(currency) && !(k in book.days)).length;
+
   return (
     <section className={s.card}>
       <div className={s.line}>
-        <h2>收益日历</h2>
+        <div className="flex items-center gap-2">
+          <h2>收益日历</h2>
+          {backfillLoading ? (
+            <span className={s.calendarTag}>回溯补算中…</span>
+          ) : backfillCount > 0 ? (
+            <span className={s.calendarTag}>已补算 {backfillCount} 天</span>
+          ) : null}
+        </div>
         <div className={s.line + " " + s.calendarNav}>
           <button
             type="button"
@@ -160,7 +192,11 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
         ))}
         {Array.from({ length: count }, (_, i) => {
           const date = month + "-" + String(i + 1).padStart(2, "0");
-          const n = book.days[currency + date];
+          const cellKey = currency + date;
+          const savedVal = book.days[cellKey];
+          const backfillEntry = savedVal == null ? backfilled[cellKey] : undefined;
+          const n = savedVal ?? backfillEntry?.value;
+          const isBackfilled = Boolean(backfillEntry);
           const visible = !book.hidden && n != null;
           const isSelected = selected === date && date !== day;
           return (
@@ -169,9 +205,14 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
               type="button"
               className={s.day}
               data-selected={isSelected ? "true" : undefined}
+              data-backfilled={isBackfilled ? "true" : undefined}
               aria-current={date === day ? "date" : undefined}
               aria-pressed={selected === date}
-              aria-label={date + (visible ? " " + money(n, true) : "")}
+              aria-label={
+                date +
+                (visible ? " " + money(n, true) : "") +
+                (isBackfilled && backfillEntry ? " " + basisText(backfillEntry.basis) : "")
+              }
               disabled={date > day}
               onClick={() => setSelected(date)}
               style={{
@@ -198,13 +239,22 @@ function Calendar({ book, day, currency }: { book: Book; day: string; currency: 
       </div>
       {selected.startsWith(month) && (
         <div key={selected} className={`${s.line} text-sm mb-3 anim-fade-soft`}>
-          <span className="tabular-nums">{selected}</span>
+          <span className="tabular-nums flex items-center gap-1.5">
+            <span>{selected}</span>
+            {savedDaily != null ? (
+              <span className={s.calendarTag}>当日估算</span>
+            ) : backfilledDaily ? (
+              <span className={s.calendarTag}>{basisText(backfilledDaily.basis)}</span>
+            ) : null}
+          </span>
           <strong style={{ color: book.hidden ? undefined : tone(daily) }}>
             {book.hidden ? "••••" : daily == null ? "暂无记录" : money(daily, true) + " " + currency}
           </strong>
         </div>
       )}
-      <p className={s.muted}>仅记录打开账本时取得的当日完整估算，按北京时间更新。空白日期没有可用记录。</p>
+      <p className={s.muted}>
+        实线格为打开账本时记录的当日估算；虚线框日期为按当前持仓份额基于历史收盘价或已披露单位净值回溯估算，未含期间调仓与分红。
+      </p>
     </section>
   );
 }
@@ -218,6 +268,8 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
   const [holdingAlerts, setHoldingAlerts] = useState<Record<string, PortfolioHoldingAlert[]>>({});
   const [diagnosis, setDiagnosis] = useState<PortfolioDiagnosis | undefined>();
   const [intelLoading, setIntelLoading] = useState(false);
+  const [backfilledDays, setBackfilledDays] = useState<Record<string, CalendarBackfillDay>>({});
+  const [backfillLoading, setBackfillLoading] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => {
       setDay(today());
@@ -305,6 +357,69 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
       controller.abort();
     };
   }, [book, intelKey, intelPayload]);
+  const backfillInput = useMemo(
+    () =>
+      holdings.length <= 60
+        ? holdings.map((h) => ({
+            symbol: h.symbol,
+            units: h.units,
+          }))
+        : [],
+    [holdings]
+  );
+  const backfillKey = useMemo(
+    () => JSON.stringify(backfillInput.map((h) => [h.symbol, h.units])),
+    [backfillInput]
+  );
+  const existingDaysKey = useMemo(
+    () =>
+      Object.keys(book?.days ?? {})
+        .filter((k) => !k.endsWith(day))
+        .sort()
+        .join(","),
+    [book?.days, day]
+  );
+
+  const hasBook = Boolean(book);
+  useEffect(() => {
+    setBackfilledDays({});
+    if (!hasBook || backfillInput.length === 0) {
+      setBackfillLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setBackfillLoading(true);
+    const existingDays = existingDaysKey ? existingDaysKey.split(",") : [];
+    fetch("/api/ledger/calendar-backfill", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        holdings: backfillInput,
+        existingDays,
+        days: 30,
+      }),
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as CalendarBackfillResponse;
+      })
+      .then((json) => {
+        if (!controller.signal.aborted) {
+          setBackfilledDays(json.days ?? {});
+        }
+      })
+      .catch(() => {
+        // Keep existing calendar records on transient error.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBackfillLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [hasBook, backfillKey, existingDaysKey, backfillInput]);
+
   useEffect(() => {
     if (!book || loading || editor || saving || issue || (official && hasEstimate)) return;
     const days = { ...book.days };
@@ -657,7 +772,14 @@ export function Ledger({ initial }: { initial?: EntryTarget }) {
             loading={intelLoading}
             hasHoldings={holdings.length > 0}
           />
-          <Calendar book={book} day={day} currency={unit} />
+          <StockBasicsMicroTip context="ledger" />
+          <Calendar
+            book={book}
+            day={day}
+            currency={unit}
+            backfilled={backfilledDays}
+            backfillLoading={backfillLoading}
+          />
           <section className={s.card}>
             <div className={s.line}>
               <h2>账本与隐私</h2>

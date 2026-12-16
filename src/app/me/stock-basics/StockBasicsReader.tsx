@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { ArticleBodySkeleton } from "@/components/PageSkeletons";
 import {
   stockBasicsLessons,
@@ -8,6 +9,7 @@ import {
   type StockBasicsLesson,
   type StockBasicsLessonContent,
 } from "@/lib/stock-basics/catalog";
+import { getLessonPracticeAction } from "@/lib/stock-basics/context-links";
 import { StockBasicsExercise } from "./StockBasicsExercise";
 import styles from "./stock-basics.module.css";
 
@@ -135,6 +137,35 @@ function LessonArticle({
               <StockBasicsExercise exercise={result.content.exercise} />
             )}
           </div>
+
+          {(() => {
+            const practice = getLessonPracticeAction(slug);
+            return (
+              <aside className={styles.practiceCard} aria-label="学完实战一步">
+                <div className={styles.practiceCopy}>
+                  <span className={styles.practiceBadge}>{practice.badge}</span>
+                  <strong>{practice.title}</strong>
+                  <p>{practice.description}</p>
+                </div>
+                <Link href={practice.href} className={styles.practiceCta}>
+                  <span>{practice.ctaLabel}</span>
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </Link>
+              </aside>
+            );
+          })()}
 
           <nav className={styles.lessonStepNav} aria-label="章节切换">
             {prevLesson ? (

@@ -7,6 +7,7 @@ import { Entry } from "@/app/ledger/Entry";
 import { useBook } from "@/app/ledger/useBook";
 import { useAppState } from "@/components/AppProviders";
 import { MarketPriceChart } from "@/components/MarketPriceChart";
+import { StockBasicsMicroTip } from "@/components/StockBasicsMicroTip";
 import type { InstrumentDetail, InstrumentRange, InstrumentSection, InstrumentSeries } from "@/lib/instrument-detail";
 import { currencyFor, instrumentPath, validSymbol } from "@/lib/instruments";
 import { ledgerSummary } from "@/lib/ledger";
@@ -147,6 +148,9 @@ export function InstrumentView({ initial, hint, backHref }: { initial: Instrumen
         {!instrument && <p className={s.notice}>暂未确认标的资料。刷新后可重试。</p>}
         {refreshIssue && <p role="alert" className={s.notice}>刷新失败，请稍后重试。</p>}
       </header>
+      <StockBasicsMicroTip
+        context={isFund ? "instrument:fund" : instrument?.kind === "ETF" ? "instrument:etf" : "instrument:stock"}
+      />
       <div className={s.layout}>
         <div className={s.content}>
           <section className={s.card} aria-label={isFund ? "历史净值走势" : "价格走势"}>

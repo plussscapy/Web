@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { MacroOverview } from "./MacroOverview";
+import { ThermometerClient } from "@/app/me/thermometer/ThermometerClient";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "@/components/AppProviders";
 import { JapanKoreaTabView } from "@/components/JapanKoreaTabView";
@@ -26,7 +27,7 @@ import {
 } from "@/lib/market-data";
 import { US_EXTENDED_ETFS, type UsExtendedMarket, type UsExtendedSymbol } from "@/lib/market-extended-contract";
 import { getMarketSessions, quoteStatus, toMarketLocalPoints, venueLabel } from "@/lib/market-sessions";
-type MarketSubTab = "overview" | "watchlist" | "jk" | "sectors";
+type MarketSubTab = "overview" | "watchlist" | "thermometer" | "jk" | "sectors";
 type UsExtendedBoardId = keyof typeof US_EXTENDED_ETFS;
 type UsExtendedSessionId = keyof UsExtendedMarket["sessions"];
 type ExtendedFetchStatus = "idle" | "loading" | "ready" | "error";
@@ -75,6 +76,11 @@ const MARKET_SUB_TABS: {
     key: "watchlist",
     label: "自选",
     title: "我的自选",
+  },
+  {
+    key: "thermometer",
+    label: "估值温度",
+    title: "估值温度计",
   },
   {
     key: "jk",
@@ -937,7 +943,7 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
     const board = params.get("board");
     const tab = params.get("tab");
     if (board) handleOpenBoardChart(board, { scrollToChart: true });
-    if (tab === "sectors" || tab === "jk" || tab === "watchlist") setActiveTab(tab);
+    if (tab === "sectors" || tab === "jk" || tab === "watchlist" || tab === "thermometer") setActiveTab(tab);
     openedFromSearch.current = true;
   }, [handleOpenBoardChart]);
 
@@ -1972,6 +1978,8 @@ export function MarketTrendView({ initialMarket }: { initialMarket: LiveMarketPa
           onJumpToBoard={(boardId) => handleOpenBoardChart(boardId, { scrollToChart: true })}
           boards={allBoards}
         />
+      ) : activeTab === "thermometer" ? (
+        <ThermometerClient embedded />
       ) : activeTab === "jk" ? (
         <JapanKoreaTabView
           koreaIndices={liveMarket.koreaIndices}
