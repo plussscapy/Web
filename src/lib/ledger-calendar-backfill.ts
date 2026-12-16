@@ -1,6 +1,6 @@
 import {
-  fetchEastmoneyDailyCandles, fetchTencentDailyCandles, fetchYahooDailyCandles,
-  marketTimeFormatter,
+  fetchEastmoneyDailyCandles, fetchTencentDailyCandles, fetchTencentUnadjustedDailyCandles,
+  fetchYahooDailyCandles, marketTimeFormatter,
 } from "../../crawler/src/market-sources";
 import { fundNavHistory } from "./instrument-prices";
 import { currencyFor, lookupInstrument, validSymbol } from "./instruments";
@@ -36,6 +36,9 @@ async function prices(symbol: string, now: Date): Promise<TrendPoint[]> {
   if (venue === "us") {
     const yahoo = await fetchYahooDailyCandles(code.replace(".", "-")).catch(() => []);
     if (yahoo.length >= 2) return yahoo;
+  } else {
+    const tencentRaw = await fetchTencentUnadjustedDailyCandles(symbol, venue, 60, 4000).catch(() => []);
+    if (tencentRaw.length >= 2) return tencentRaw;
   }
   const market = venue === "hk" ? 116 : symbol.startsWith("sh") ? 1 : 0;
   const secid = venue === "us" ? (await lookupInstrument(symbol))?.secid : `${market}.${code}`;

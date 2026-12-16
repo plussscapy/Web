@@ -327,6 +327,25 @@ export const BOARD_TENCENT_MAP: Record<string, { tencent: string; marketType: "c
   )),
 };
 
+export async function fetchTencentUnadjustedDailyCandles(
+  symbol: string,
+  marketType: "cn" | "hk",
+  count = 60,
+  timeoutMs = 4_000,
+): Promise<TrendPoint[]> {
+  const param = encodeURIComponent(`${symbol},day,,,${count}`);
+  const res = await fetch(`https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=${param}`, {
+    headers: { "User-Agent": BROWSER_UA, Referer: "https://gu.qq.com/" },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Tencent raw kline ${symbol} HTTP ${res.status}`);
+  const json = (await res.json()) as { data?: Record<string, { day?: string[][] }> };
+  const rows = json.data?.[symbol]?.day ?? [];
+  const fieldCount = marketType === "hk" ? 5 : 6;
+  return parseMarketPoints(rows.map((row) => row.slice(0, fieldCount).join(",")), false)
+    .map((point): TrendPoint => ({ ...point, provider: "tencent" }));
+}
+
 export async function fetchTencentDailyCandles(symbol: string, marketType: "cn" | "hk" | "us", timeoutMs = 7_500) {
   const endpoint = marketType === "us" ? "usfqkline" : "fqkline";
   const param = encodeURIComponent(`${symbol},day,,,390,qfq`);
